@@ -13,6 +13,11 @@ on:
         required: false
         default: false
         type: boolean
+      performance_build:
+        description: "Use ro.debuggable=0 to avoid Xiaomi automatic transition stack tracing (limits debug features)"
+        required: false
+        default: false
+        type: boolean
       erofs_compression:
         description: "mkfs.erofs compression algorithm"
         required: false
@@ -48,6 +53,9 @@ jobs:
     steps:
       - name: Checkout port repository
         uses: actions/checkout@v4
+
+      - name: Check port adaptation logic
+        run: python3 -B -m unittest discover -s tests -v
 
       - name: Maximize free disk space
         run: |
@@ -151,6 +159,9 @@ jobs:
           if [ "${{ inputs.skip_debloat }}" = "true" ]; then
             EXTRA_ARGS="--skip-debloat"
           fi
+          if [ "${{ inputs.performance_build }}" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --performance-build"
+          fi
           python3 scripts/port_hyperos4.py \
             --work-dir "$WORK_DIR/extracted" \
             --repo-dir "${GITHUB_WORKSPACE}" \
@@ -173,6 +184,24 @@ jobs:
         run: |
           source config/x6833b.env
           mkdir -p "$WORK_DIR/repacked"
+          # Snapshot the patched inputs before repacking removes their source trees.
+          (
+            cd "$WORK_DIR/extracted"
+            sha256sum system/system/build.prop system/system/etc/init/init.x6833b_hyperos4.rc > "$WORK_DIR/system.sha256"
+            product_files=(product/etc/build.prop product/etc/device_features/Infinix-X6833B.xml)
+            if [[ -f product/etc/cust_features/device_features.xml ]]; then
+              product_files+=(product/etc/cust_features/device_features.xml)
+            fi
+            sha256sum "${product_files[@]}" > "$WORK_DIR/product.sha256"
+            system_ext_files=(system_ext/etc/build.prop)
+            if [[ -f system_ext/etc/schedboost_config.xml ]]; then
+              system_ext_files+=(system_ext/etc/schedboost_config.xml)
+            fi
+            if [[ -f system_ext/etc/init/init.launch_boost.rc ]]; then
+              system_ext_files+=(system_ext/etc/init/init.launch_boost.rc)
+            fi
+            sha256sum "${system_ext_files[@]}" > "$WORK_DIR/system_ext.sha256"
+          )
           COMP="${{ inputs.erofs_compression || 'lz4hc,9' }}"
           for part in system product system_ext; do
             MP=$(cat "$WORK_DIR/extracted/config/${part}_mount_point" 2>/dev/null || echo "/${part}")
@@ -191,6 +220,7 @@ jobs:
           echo "Verifying repacked system.img permissions and SELinux contexts..."
           mkdir -p "$WORK_DIR/verify_sys"
           "$TOOLS_DIR/extract.erofs" -i "$WORK_DIR/repacked/system.img" -o "$WORK_DIR/verify_sys" -x
+          (cd "$WORK_DIR/verify_sys" && sha256sum --check "$WORK_DIR/system.sha256")
           grep -E '(system/bin/init|system/bin/sh|x6833b_hyperos4)($| )' \
             "$WORK_DIR/verify_sys/config/system_fs_config" \
             "$WORK_DIR/verify_sys/config/system_file_contexts" || true
@@ -207,6 +237,12 @@ jobs:
             exit 1
           fi
           rm -rf "$WORK_DIR/verify_sys"
+          for part in product system_ext; do
+            mkdir -p "$WORK_DIR/verify_part"
+            "$TOOLS_DIR/extract.erofs" -i "$WORK_DIR/repacked/${part}.img" -o "$WORK_DIR/verify_part" -x
+            (cd "$WORK_DIR/verify_part" && sha256sum --check "$WORK_DIR/${part}.sha256")
+            rm -rf "$WORK_DIR/verify_part"
+          done
           ls -lh "$WORK_DIR/repacked"
 
           SYSTEM_SIZE=$(stat -c%s "$WORK_DIR/repacked/system.img")
@@ -293,22 +329,22 @@ jobs:
           EOF
             printf '%s\n\n' "$NOTE"
             cat <<'EOF'
-          ### Verified Fixes Included (r6+)
-          - **Helio G99 App-Startup & Animation Engine Tuning (`r6`)**:
-            - Patches `/system_ext/etc/schedboost_config.xml` for MT6789's 2-cluster CPU (`2.0 / 2.2 GHz`, removes invalid Cluster 2 `0x00400200` eliminating `libPowerHal: [getCPUFreq] error cid:2`) and raises Mali-G57 MC2 boost floor from OPP `35` (~520 MHz) -> **OPP `4` (~1050 MHz)** during app launch, scroll, and Liquid Glass blur animations.
-            - Overrides `ro.surface_flinger.max_frame_buffer_acquired_buffers=4` (from vendor's `6`, matching `rodin`) to stay strictly below Android 17 `PresentLatencyTracker`'s 5-frame overflow cap (`trackPendingFrame: Too many pending frames`) and cut 2 frames of display pipeline lag.
-            - Sets `vendor.debug.sf.hwc.min.duration=2000000` & `debug.sf.high_fps.hwc.min.duration=2000000` (fixing SF's hidden `23 ms` HWC min duration default!) and tunes SF GPU headroom to **`13.8 / 15.6 / 16.6 ms`** (matching `rodin`'s 13.8 ms high-fps SF window so Mali-G57 MC2 stops missing VSync on Liquid Glass frames).
-            - Enables pre-forked Zygote worker pool (`dalvik.vm.usap_pool_enabled=true`) for faster cold app startups, spreads 14 `SchedBoost` threads across `4-7` (`big_prime_cores=6-7`), pins `/dev/cpuset/misf/cpus 6-7` strictly to BIG Cortex-A76 cores, and adds a multi-condition post-`init.project.rc` trigger so `vm.swappiness=100` sticks permanently.
-          - **SurfaceFlinger HWC 2.3 Binary Patch (`scripts/patch_surfaceflinger_hwc.py`)**: Patches `HidlComposer::getDisplayConnectionType()` in `system_ext/lib64/libsurfaceflinger.so` (5-instruction BTI-safe AArch64 stub returning `Internal` / `Error::NONE`), eliminating the **4–5×/frame `UNSUPPORTED (8)` error/Binder storm**.
-          - **Helio G99 `dex2oat` LITTLE-Core Isolation**: Disables `vendor.debug.sf.cpupolicy=1` (uncapping `surfaceflinger` `uclamp` to `350..1024` on BIG A76 cores) and pins `dex2oat` strictly to LITTLE Cortex-A55 cores (`0–5` / `0–3`) after `system_perf_init` so app/GetApps updates never starve UI on BIG A76 cores (`6–7`).
-          - **SELinux Enforcing Overlay Fix (`--v4-signing-enabled false`)**: Eliminates `.idsig` v4 signature sidecars so both `MiuiFrameworkResOverlay.apk` and `X6833BFrameworkResOverlay.apk` scan and load cleanly under SELinux Enforcing EROFS.
-          - **Authentic HyperOS 4 China ROM (`OS4.0.4.0.XOJCNXM`) Balanced for Helio G99**: Preserves the complete HyperOS 4 China experience (XiaoAI/HyperAI, GetApps, MiBrowser, PersonalAssistant, MiShare, MiCloud, SecurityCenter phone overlay, and 20 promoted core CN apps in `/product/app/`: Gallery, MediaEditor, Weather, Clock, Calendar, Notes, Calculator, Recorders, Scanner, Cleaner, Wallpaper Carousel, ThemeStore, SecurityManager, etc.), while trimming only hardware conflicts (`MIUIFindDeviceCN`, `Uwb`, `rodin/mt6899`, IR/NFC Pay) and China ad/shopping/duplicate-IME bloat (`MSA`, `AnalyticsCore`, `MiShop`, `Youpin`, `BaiduIME`, `iFlytekIME`, `GameCenter`, `Duokan`, `Health`, `SmartHome`).
-          - **HyperOS 4 Liquid Glass / Blur v4 & `Infinix-X6833B.xml`**: Enables `advanced_visual_release=6`, `bionic_material_supported=true`, `background_blur_version=4` (Soft Glass / Frosted Glass), `computilityV2.*=4`, crisp `440` DPI (`393dp`), and generates `/product/etc/device_features/Infinix-X6833B.xml` tuned for X6833B IPS LCD, side FP, no IR, `cpu_max_freq=220`, and `120/90/60 Hz` (`defaultFps=120`).
-          - **System Navigation & Recents Fix**: Adds `ro.miui.product.home=com.miui.home` so `MiuiHomeLauncherResOverlay.apk` loads and binds `OverviewProxyService` to `com.miui.home/RecentsActivity` (fixes full-screen gestures, recents, and interruptible app animations).
-          - **Linux 5.10 `epoll_pwait2` fix**: Patches both 64-bit (`lib64/libutils.so`, BTI-safe AArch64) and 32-bit (`lib/libutils.so`, Thumb-2) `Looper::pollOnceNs` / `pollInnerNs` to delegate to `pollOnce` / `pollInner`, eliminating all `RenderThread Looper POLL_ERROR!` crashes.
-          - **Full 12-bit (`0..4095`) LCD Backlight & Auto-Brightness**: Replaces `MiuiFrameworkResOverlay.apk` (`config_support_led_strip=false`, `config_backlightBit=8`, disables OLED HBM/dual-ALS), adds `X6833BFrameworkResOverlay.apk` (8-bit 0..255 + stock X6833B auto-brightness curve), sets `ro.vendor.transsion.backlight_hal.optimization=1` for MediaTek Lights HAL 12-bit scaling, and symlinks `/system/mi_ext/product -> /product`.
-          - **Setup Wizard ANR Fix**: Removes `MIUIFindDeviceCN` (which hung polling Xiaomi's missing `mtdservice@1.1::IMTService` TEE HAL).
-          - **SELinux Enforcing ADB Compatibility**: Sets `ro.secure=1` while keeping `ro.adb.secure=0` and `ro.debuggable=1`.
+          ### Verified Cross-SoC (`MT6899` → `MT6789`) & Real-`rodin` Parity Fixes (`r7`)
+          - **Stopped `iorapd` 5-Second Crash Loop**: X6833B's MT6789 5.10 kernel lacks Xiaomi's `/dev/iorap_dev` driver (`Cannot open /dev/iorap_dev, errno=2`), causing `iorapd` to crash every 5s and trigger `/system/bin/flags_health_check UPDATABLE_CRASHING`. Disabled `service iorapd` in `system_ext/etc/init/init.launch_boost.rc` and set `persist.sys.stability.PrereadEnable=false` / `ro.iorapd.enable=false`.
+          - **MT6789 PowerHAL Scroll & Animation Boost (`product/etc/cust_features/device_features.xml` & `system_ext/etc/schedboost_config.xml`)**:
+            - Replaced donor `rodin`'s `miui_mtk_perf_boost_config` (`1.0 / 1.0 GHz`, GPU OPP `39` = `519 MHz` on MT6789's 0..44 OPP table) with decoded MT6789 `powercontable.xml` commands: **`1.8 / 2.2 GHz`**, Mali-G57 MC2 **OPP `4` (`1045 MHz`)**, `top-app uclamp.min=50%`, `latency_sensitive=1`, and MTK `task_turbo=15`.
+            - Tuned `schedboost_config.xml` (`2.0 / 2.2 GHz`, GPU OPP `0 = 1100 MHz`, replaced invalid Cluster-2 `0x00400200` / `0x01438500` with Cluster-0 `0x01438300=100`, fixed `0x01404300` `0→1`, added `uclamp.min=60%` & `task_turbo=15`, cleared unsupported MT6899 game policy commands).
+          - **Helio G99 EAS, RT `uclamp`, UFS 2.2 & GED Tuning (`patches/init.x6833b_hyperos4.rc`)**:
+            - Restores `sched_util_clamp_min_rt_default=360` (above A55 max capacity `348`, keeping SurfaceFlinger/RenderEngine/HwBinder/Input on Cortex-A76 BIG cores after vendor `init.cgroup.rc` zeroes it), enables `cpu.uclamp.latency_sensitive=1` on `top-app`/`display`/`touch`/`rt`/`foreground`, caps `background`/`system-background` at `50%` & `shares=512` (matching real `rodin`), isolates `misf=6-7` and `restricted=0-5`, sets UFS `read_ahead_kb=128` + `iostats=0`, and lowers Mali-G57 GED DVFS threshold `80→60` + `ged_smart_boost=1`.
+          - **Real-`rodin` HyperOS 4 Engines & LMK/Graphics Overrides (`product/etc/build.prop`)**:
+            - Mirrors `ro.surface_flinger.max_frame_buffer_acquired_buffers=4`, `ro.surface_flinger.has_wide_color_display=false` (8-bit IPS LCD), `debug.sf.enable_gl_backpressure=0`, `vendor.debug.sf.hwc.min.duration=2000000`, `13.8 / 15.6 / 16.6 ms` SF durations, and real-`rodin` `ro.lmk.*` (`psi_complete=50`, `psi_partial=70`, `thrashing_limit_decay=2`, `swap_free_low=30`) into `product/etc/build.prop` so they cleanly override stock `/vendor/build.prop`.
+            - Restores real-`rodin` HyperOS 4 runtime engines (`gc_booster=1`, `enable_inputopts=true`, `miui_booster=1`, `turbosched.enable_v2=true`, `enable_pinfile=true`, `task_isolation=true`, `baseline.enable=true`).
+            - Sets `460` DPI (`375.6 dp`, matching real `rodin`'s `375.4 dp` Settings & UI card proportions) and disables remaining OLED/10-bit/LTPO flags in `Infinix-X6833B.xml`.
+          - **Core Binary & Boot Fixes (preserved from r3–r6)**:
+            - SurfaceFlinger HWC 2.3 binary patch (`scripts/patch_surfaceflinger_hwc.py`) eliminating 4–5×/frame `getDisplayConnectionType UNSUPPORTED (8)` errors.
+            - Linux 5.10 `epoll_pwait2` patch on both 64-bit & 32-bit `libutils.so`.
+            - SELinux Enforcing static RRO overlays (`--v4-signing-enabled false`), 12-bit LCD backlight scaling, `ro.miui.product.home=com.miui.home`, LITTLE-core `dex2oat` isolation (`0–5` / `0–3`), USAP pool, and authentic HyperOS 4 China Liquid Glass / Blur v4 with 20 promoted core CN apps.
+            - Optional `--performance-build` (`ro.debuggable=0`, `misight.testmode=Commerical`, matching real `rodin` to eliminate automatic debuggable transition stack tracing while retaining `ro.adb.secure=0`).
 
           ### Safety Guarantees
           - Only resizes/flashes `system`, `product`, and `system_ext` on the active slot.

@@ -10,7 +10,8 @@ on init
     write /dev/kmsg "HYPEROS4_X6833B: init reached"
     # Keep SELinux-enforcing insecure USB ADB enabled for debugging
     setprop ro.adb.secure 0
-    setprop ro.debuggable 1
+    # ro.debuggable is selected in build.prop before init actions; ro.* cannot
+    # be changed here (debug=1, optional performance build=0).
     setprop ro.control_privapp_permissions log
     setprop persist.logd.size 4M
 
@@ -20,10 +21,10 @@ on init
     setprop vendor.debug.sf.cpupolicy 0
     setprop vendor.debug.sf.cpupolicy.upbound_uclamp_max_ll 1024
 
-    # Override ALL SIX X6833B vendor/build.prop legacy 60Hz SurfaceFlinger timings + MTK HWC min
-    # duration BEFORE SF starts. Gives Mali-G57 MC2 proper 13.8-16.6ms GPU headroom (matching
-    # rodin's 13.8ms high_fps SF window) while cutting app phase from -47.6ms -> -24.9/-26.7ms
-    # and fixing libsurfaceflinger's hidden 23ms vendor.debug.sf.hwc.min.duration default!
+    # Apply existing r6 SF work-duration candidates before SF starts. The saved
+    # target dump reports a 23ms HWC minimum; 2ms is the requested test value.
+    # Duration changes affect scheduling, not GPU execution speed. Whether the
+    # target honors them or delivers smoother frames must be measured after boot.
     setprop vendor.debug.sf.hwc.min.duration 2000000
     setprop debug.sf.high_fps.hwc.min.duration 2000000
     setprop debug.sf.hwc.min.duration 2000000
@@ -41,7 +42,11 @@ on init
     setprop debug.sf.high_fps.late.sf.duration 13800000
     setprop debug.sf.default_idle_timer_ms 1100
     setprop debug.sf.set_idle_timer_ms 1100
+    # A/B proven faster on 2-core Mali-G57 MC2 with 120Hz KawaseDualFilterV2 blur (matches real rodin)
+    setprop debug.sf.enable_gl_backpressure 0
     setprop debug.hwui.initialize_gl_always 1
+    # Stop iorapd 5s crash loop (MT6789 5.10 kernel lacks Xiaomi /dev/iorap_dev)
+    setprop persist.sys.stability.PrereadEnable false
 
     # Match MT6789 Helio G99: spread 14 SchedBoost launch threads across 4 cores (4-7: 2x BIG A76
     # + 2x 2.0GHz A55) to prevent 2-core runqueue stalls, while keeping big_prime_cores on 6-7
@@ -54,8 +59,8 @@ on init
     setprop dalvik.vm.usap_pool_size_min 1
     setprop dalvik.vm.usap_refill_threshold 1
 
-    # Pin ART dex2oat strictly to LITTLE A55 cores (0-5 / 0-3) so app installs/GetApps updates
-    # never steal Helio G99's two BIG Cortex-A76 cores (6-7) from UI & animations
+    # Isolate normal/background ART dex2oat to LITTLE A55 cores (0-5 / 0-3).
+    # Boot and interactive-fast/restore compilation use separate ART policies.
     setprop dalvik.vm.dex2oat-threads 4
     setprop dalvik.vm.background-dex2oat-threads 2
     setprop dalvik.vm.boot-dex2oat-threads 4
@@ -105,10 +110,33 @@ on post-fs-data
 
 on boot
     write /dev/kmsg "HYPEROS4_X6833B: boot trigger reached"
+    # Real rodin HyperOS 4 performance engines (GC Booster, InputOpts, TurboSched v2, PinFile, MiuiBooster)
+    setprop persist.sys.enable_inputopts true
+    setprop persist.sys.gc_booster.enable 1
+    setprop persist.sys.enable_miui_booster 1
+    setprop persist.sys.miuibooster.name miui_booster
+    setprop persist.sys.hardcoder.name miui_booster
+    setprop persist.sys.enable_pinfile true
+    setprop persist.sys.task_isolation true
+    setprop persist.sys.baseline.enable true
+    setprop persist.sys.mem_cgated 1
+    setprop persist.sys.mem_fgated 1
+    setprop persist.sys.turbosched.enable_v2 true
+    setprop persist.sys.turbosched.enable.coreApp.optimizer true
+    setprop persist.sys.turbosched.viptask.balance.enable true
+    setprop persist.sys.turbosched.csprotect.enable 2
+
+    # Stored /data persist.* values load after on init and can retain an older
+    # port's 6-7 setting across upgrades. Reapply hardware policy after that load.
+    setprop persist.sys.miui_animator_sched.bigcores 4-7
+    setprop persist.sys.miui_animator_sched.big_prime_cores 6-7
+    setprop persist.sys.stability.PrereadEnable false
+    stop iorapd
     # Balance zRAM swappiness (vendor default 180 caused kswapd0 84% CPU thrashing on Helio G99)
     write /proc/sys/vm/swappiness 100
     write /proc/sys/vm/watermark_scale_factor 20
-    # Keep MIUI SurfaceFlinger dedicated cpuset strictly on Helio G99 BIG Cortex-A76 cores (6-7)
+    # Configure MIUI's misf cpuset for BIG cores. This does not move threads into
+    # it; the framework/task-profile owner must assign them (verify per-thread).
     write /dev/cpuset/misf/cpus 6-7
     start adbd
 
@@ -127,10 +155,43 @@ on property:sys.boot_completed=1
     setprop sys.x6833b.post_boot 1
 
 on property:sys.x6833b.post_boot=1
-    write /dev/kmsg "HYPEROS4_X6833B: applying post-boot Helio G99 VM, misf, and dex2oat tuning"
+    write /dev/kmsg "HYPEROS4_X6833B: applying post-boot Helio G99 EAS, RT uclamp, UFS, GED, VM, and dex2oat tuning"
+    setprop persist.sys.stability.PrereadEnable false
+    stop iorapd
     write /proc/sys/vm/swappiness 100
     write /proc/sys/vm/watermark_scale_factor 20
+    # EAS uclamp & RT BIG-core placement (vendor init.cgroup.rc zeroes all at boot_completed)
+    write /proc/sys/kernel/sched_util_clamp_min_rt_default 360
+    write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/display/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/touch/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/rt/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/foreground/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/display/cpu.uclamp.min 25
+    write /dev/cpuctl/background/cpu.uclamp.max 50
+    write /dev/cpuctl/system-background/cpu.uclamp.max 50
+    write /dev/cpuctl/dex2oat/cpu.uclamp.max 40
+    # Match real rodin background CFS weight (512 vs 1024)
+    write /dev/cpuctl/background/cpu.shares 512
+    write /dev/cpuctl/system-background/cpu.shares 512
+    # CPUSET isolation
     write /dev/cpuset/misf/cpus 6-7
+    write /dev/cpuset/restricted/cpus 0-5
+    # UFS 2.2 random-I/O optimization (avoid 512KB-1MB read amplification on cold launches)
+    write /sys/block/sda/queue/read_ahead_kb 128
+    write /sys/block/sdb/queue/read_ahead_kb 128
+    write /sys/block/sdc/queue/read_ahead_kb 128
+    write /sys/block/dm-0/queue/read_ahead_kb 128
+    write /sys/block/dm-1/queue/read_ahead_kb 128
+    write /sys/block/dm-2/queue/read_ahead_kb 128
+    write /sys/block/dm-3/queue/read_ahead_kb 128
+    write /sys/block/dm-4/queue/read_ahead_kb 128
+    write /sys/block/dm-5/queue/read_ahead_kb 128
+    write /sys/block/sdc/queue/iostats 0
+    # Mali-G57 MC2 GED DVFS responsiveness (ramp at 60% busy instead of waiting until 80%)
+    write /sys/module/ged/parameters/g_fb_dvfs_threshold 60
+    write /sys/module/ged/parameters/ged_smart_boost 1
+    write /sys/kernel/ged/hal/timer_base_dvfs_margin 50
     setprop dalvik.vm.dex2oat-threads 4
     setprop dalvik.vm.background-dex2oat-threads 2
     setprop dalvik.vm.boot-dex2oat-threads 4
@@ -142,7 +203,11 @@ on property:sys.boot_completed=1 && property:persist.vendor.swapfile_enable=true
     setprop sys.x6833b.post_boot 2
 
 on property:sys.x6833b.post_boot=2
-    write /dev/kmsg "HYPEROS4_X6833B: overriding vendor memfusion swappiness=180 -> 100"
+    write /dev/kmsg "HYPEROS4_X6833B: overriding vendor memfusion swappiness=180 -> 100 and reapplying MT6789 tuning"
     write /proc/sys/vm/swappiness 100
     write /proc/sys/vm/watermark_scale_factor 20
+    write /proc/sys/kernel/sched_util_clamp_min_rt_default 360
+    write /dev/cpuctl/background/cpu.shares 512
+    write /dev/cpuctl/system-background/cpu.shares 512
     write /dev/cpuset/misf/cpus 6-7
+    write /dev/cpuset/restricted/cpus 0-5
