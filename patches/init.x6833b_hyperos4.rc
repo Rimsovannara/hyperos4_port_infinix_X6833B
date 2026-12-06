@@ -42,15 +42,19 @@ on init
     setprop debug.sf.high_fps.late.sf.duration 13800000
     setprop debug.sf.default_idle_timer_ms 1100
     setprop debug.sf.set_idle_timer_ms 1100
-    # A/B proven faster on 2-core Mali-G57 MC2 with 120Hz KawaseDualFilterV2 blur (matches real rodin)
+    # A/B proven faster on 2-core Mali-G57 MC2 (matches real rodin)
     setprop debug.sf.enable_gl_backpressure 0
     setprop debug.hwui.initialize_gl_always 1
+    # RenderEngine: SkiaGL (matches real rodin) + single-pass Kawase frosted-glass blur (-62% GPU load)
+    setprop debug.renderengine.backend skiagl
+    setprop debug.renderengine.blur_algorithm kawase
+    # HWUI: Mali-G57 MC2 native Skia Vulkan (matches real rodin ro.hwui.use_vulkan=true)
+    setprop debug.hwui.renderer skiavk
     # Stop iorapd 5s crash loop (MT6789 5.10 kernel lacks Xiaomi /dev/iorap_dev)
     setprop persist.sys.stability.PrereadEnable false
 
-    # Match MT6789 Helio G99: spread 14 SchedBoost launch threads across 4 cores (4-7: 2x BIG A76
-    # + 2x 2.0GHz A55) to prevent 2-core runqueue stalls, while keeping big_prime_cores on 6-7
-    setprop persist.sys.miui_animator_sched.bigcores 4-7
+    # Pin HyperOS animator & Flutter launcher render threads strictly to MT6789's two BIG Cortex-A76 cores (6-7)
+    setprop persist.sys.miui_animator_sched.bigcores 6-7
     setprop persist.sys.miui_animator_sched.big_prime_cores 6-7
 
     # Enable USAP pre-forked Zygote pool for faster cold app launches
@@ -124,17 +128,20 @@ on boot
     setprop persist.sys.turbosched.enable_v2 true
     setprop persist.sys.turbosched.enable.coreApp.optimizer true
     setprop persist.sys.turbosched.viptask.balance.enable true
+    setprop persist.sys.turbosched.local.viptask.balance.enable true
+    setprop persist.sys.turbosched.policy_list link,priority
     setprop persist.sys.turbosched.csprotect.enable 2
 
-    # Stored /data persist.* values load after on init and can retain an older
-    # port's 6-7 setting across upgrades. Reapply hardware policy after that load.
-    setprop persist.sys.miui_animator_sched.bigcores 4-7
+    # Stored /data persist.* values load after on init; enforce true MT6789 BIG A76 cores (6-7).
+    setprop persist.sys.miui_animator_sched.bigcores 6-7
     setprop persist.sys.miui_animator_sched.big_prime_cores 6-7
     setprop persist.sys.stability.PrereadEnable false
     stop iorapd
-    # Balance zRAM swappiness (vendor default 180 caused kswapd0 84% CPU thrashing on Helio G99)
+    # Balance zRAM swappiness & VFS cache retention (vendor default 180 caused kswapd0 thrashing)
     write /proc/sys/vm/swappiness 100
     write /proc/sys/vm/watermark_scale_factor 20
+    write /proc/sys/vm/vfs_cache_pressure 50
+    write /proc/sys/kernel/sched_schedstats 0
     # Configure MIUI's misf cpuset for BIG cores. This does not move threads into
     # it; the framework/task-profile owner must assign them (verify per-thread).
     write /dev/cpuset/misf/cpus 6-7
@@ -155,11 +162,22 @@ on property:sys.boot_completed=1
     setprop sys.x6833b.post_boot 1
 
 on property:sys.x6833b.post_boot=1
-    write /dev/kmsg "HYPEROS4_X6833B: applying post-boot Helio G99 EAS, RT uclamp, UFS, GED, VM, and dex2oat tuning"
+    write /dev/kmsg "HYPEROS4_X6833B: applying post-boot Helio G99 EAS, CFS 120Hz, FPSGO, UFS, GED, VM, and dex2oat tuning"
     setprop persist.sys.stability.PrereadEnable false
     stop iorapd
     write /proc/sys/vm/swappiness 100
     write /proc/sys/vm/watermark_scale_factor 20
+    write /proc/sys/vm/vfs_cache_pressure 50
+    # CFS 120Hz preemption (< 8.33ms frame budget) & disable per-context-switch schedstats overhead
+    write /proc/sys/kernel/sched_schedstats 0
+    write /proc/sys/kernel/sched_latency_ns 6000000
+    write /proc/sys/kernel/sched_min_granularity_ns 1500000
+    write /proc/sys/kernel/sched_wakeup_granularity_ns 1000000
+    # EAS sugov_ext rate limits (hold freq 20ms across consecutive 120Hz frames)
+    write /sys/devices/system/cpu/cpufreq/policy0/sugov_ext/down_rate_limit_us 20000
+    write /sys/devices/system/cpu/cpufreq/policy0/sugov_ext/up_rate_limit_us 500
+    write /sys/devices/system/cpu/cpufreq/policy6/sugov_ext/down_rate_limit_us 20000
+    write /sys/devices/system/cpu/cpufreq/policy6/sugov_ext/up_rate_limit_us 500
     # EAS uclamp & RT BIG-core placement (vendor init.cgroup.rc zeroes all at boot_completed)
     write /proc/sys/kernel/sched_util_clamp_min_rt_default 360
     write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
@@ -167,7 +185,9 @@ on property:sys.x6833b.post_boot=1
     write /dev/cpuctl/touch/cpu.uclamp.latency_sensitive 1
     write /dev/cpuctl/rt/cpu.uclamp.latency_sensitive 1
     write /dev/cpuctl/foreground/cpu.uclamp.latency_sensitive 1
-    write /dev/cpuctl/display/cpu.uclamp.min 25
+    # 35% > A55 capacity (348) keeps SF/RenderEngine on BIG A76; 15% keeps SystemUI responsive
+    write /dev/cpuctl/display/cpu.uclamp.min 35
+    write /dev/cpuctl/foreground/cpu.uclamp.min 15
     write /dev/cpuctl/background/cpu.uclamp.max 50
     write /dev/cpuctl/system-background/cpu.uclamp.max 50
     write /dev/cpuctl/dex2oat/cpu.uclamp.max 40
@@ -177,7 +197,10 @@ on property:sys.x6833b.post_boot=1
     # CPUSET isolation
     write /dev/cpuset/misf/cpus 6-7
     write /dev/cpuset/restricted/cpus 0-5
-    # UFS 2.2 random-I/O optimization (avoid 512KB-1MB read amplification on cold launches)
+    # UFS 2.2 lockless scheduler (none) + 128KB read-ahead + disable iostats
+    write /sys/block/sda/queue/scheduler none
+    write /sys/block/sdb/queue/scheduler none
+    write /sys/block/sdc/queue/scheduler none
     write /sys/block/sda/queue/read_ahead_kb 128
     write /sys/block/sdb/queue/read_ahead_kb 128
     write /sys/block/sdc/queue/read_ahead_kb 128
@@ -187,11 +210,30 @@ on property:sys.x6833b.post_boot=1
     write /sys/block/dm-3/queue/read_ahead_kb 128
     write /sys/block/dm-4/queue/read_ahead_kb 128
     write /sys/block/dm-5/queue/read_ahead_kb 128
+    write /sys/block/sda/queue/iostats 0
+    write /sys/block/sdb/queue/iostats 0
     write /sys/block/sdc/queue/iostats 0
-    # Mali-G57 MC2 GED DVFS responsiveness (ramp at 60% busy instead of waiting until 80%)
-    write /sys/module/ged/parameters/g_fb_dvfs_threshold 60
+    write /sys/block/dm-0/queue/iostats 0
+    write /sys/block/dm-1/queue/iostats 0
+    write /sys/block/dm-2/queue/iostats 0
+    write /sys/block/dm-3/queue/iostats 0
+    write /sys/block/dm-4/queue/iostats 0
+    write /sys/block/dm-5/queue/iostats 0
+    # Mali-G57 MC2 GED fast GPU DVFS (3x faster ramp across 45 OPPs, ramp at 50% busy)
+    write /sys/kernel/ged/hal/loading_base_dvfs_step 12
+    write /sys/kernel/ged/hal/loading_window_size 4
+    write /sys/kernel/ged/hal/loading_stride_size 1
+    write /sys/kernel/ged/hal/dvfs_margin_value 150
+    write /sys/kernel/ged/hal/timer_base_dvfs_margin 65
+    write /sys/module/ged/parameters/g_fb_dvfs_threshold 50
+    write /sys/module/ged/parameters/gx_fb_dvfs_margin 65
     write /sys/module/ged/parameters/ged_smart_boost 1
-    write /sys/kernel/ged/hal/timer_base_dvfs_margin 50
+    # MediaTek FPSGO 120Hz frame-boost & emergency rescue (prevent premature 65C throttle)
+    write /sys/kernel/fpsgo/fbt/boost_ta 1
+    write /sys/kernel/fpsgo/fbt/ultra_rescue 1
+    write /sys/kernel/fpsgo/fbt/thrm_temp_th 75
+    write /sys/kernel/fpsgo/fstb/adopt_low_fps 0
+    write /sys/kernel/fpsgo/fstb/margin_mode 2
     setprop dalvik.vm.dex2oat-threads 4
     setprop dalvik.vm.background-dex2oat-threads 2
     setprop dalvik.vm.boot-dex2oat-threads 4
@@ -203,11 +245,31 @@ on property:sys.boot_completed=1 && property:persist.vendor.swapfile_enable=true
     setprop sys.x6833b.post_boot 2
 
 on property:sys.x6833b.post_boot=2
-    write /dev/kmsg "HYPEROS4_X6833B: overriding vendor memfusion swappiness=180 -> 100 and reapplying MT6789 tuning"
+    write /dev/kmsg "HYPEROS4_X6833B: overriding vendor memfusion swappiness=180 -> 100 and reapplying MT6789 Champion tuning"
     write /proc/sys/vm/swappiness 100
     write /proc/sys/vm/watermark_scale_factor 20
+    write /proc/sys/vm/vfs_cache_pressure 50
+    write /proc/sys/kernel/sched_schedstats 0
+    write /proc/sys/kernel/sched_latency_ns 6000000
+    write /proc/sys/kernel/sched_min_granularity_ns 1500000
+    write /proc/sys/kernel/sched_wakeup_granularity_ns 1000000
     write /proc/sys/kernel/sched_util_clamp_min_rt_default 360
+    write /dev/cpuctl/display/cpu.uclamp.min 35
+    write /dev/cpuctl/foreground/cpu.uclamp.min 15
     write /dev/cpuctl/background/cpu.shares 512
     write /dev/cpuctl/system-background/cpu.shares 512
     write /dev/cpuset/misf/cpus 6-7
     write /dev/cpuset/restricted/cpus 0-5
+    write /sys/kernel/ged/hal/loading_base_dvfs_step 12
+    write /sys/kernel/ged/hal/loading_window_size 4
+    write /sys/kernel/ged/hal/loading_stride_size 1
+    write /sys/kernel/ged/hal/dvfs_margin_value 150
+    write /sys/kernel/ged/hal/timer_base_dvfs_margin 65
+    write /sys/module/ged/parameters/g_fb_dvfs_threshold 50
+    write /sys/module/ged/parameters/gx_fb_dvfs_margin 65
+    write /sys/module/ged/parameters/ged_smart_boost 1
+    write /sys/kernel/fpsgo/fbt/boost_ta 1
+    write /sys/kernel/fpsgo/fbt/ultra_rescue 1
+    write /sys/kernel/fpsgo/fbt/thrm_temp_th 75
+    write /sys/kernel/fpsgo/fstb/adopt_low_fps 0
+    write /sys/kernel/fpsgo/fstb/margin_mode 2

@@ -50,6 +50,9 @@ class PerformanceTests(unittest.TestCase):
             # Simulate conflicts both in untouched stock vendor and later donor product.
             conflicting = ("ro.surface_flinger.max_frame_buffer_acquired_buffers=6\n"
                            "ro.surface_flinger.has_wide_color_display=true\n"
+                           "ro.hwui.use_vulkan=false\n"
+                           "debug.hwui.renderer=skiagl\n"
+                           "debug.renderengine.blur_algorithm=kawase2\n"
                            "debug.sf.enable_gl_backpressure=1\n"
                            "dalvik.vm.usap_pool_enabled=false\n"
                            "vendor.debug.sf.hwc.min.duration=23000000\n"
@@ -72,6 +75,10 @@ class PerformanceTests(unittest.TestCase):
                 merged.update(read_props(path))
             self.assertEqual("4", merged["ro.surface_flinger.max_frame_buffer_acquired_buffers"])
             self.assertEqual("false", merged["ro.surface_flinger.has_wide_color_display"])
+            self.assertEqual("true", merged["ro.hwui.use_vulkan"])
+            self.assertEqual("skiavk", merged["debug.hwui.renderer"])
+            self.assertEqual("skiagl", merged["debug.renderengine.backend"])
+            self.assertEqual("kawase", merged["debug.renderengine.blur_algorithm"])
             self.assertEqual("0", merged["debug.sf.enable_gl_backpressure"])
             self.assertEqual("true", merged["dalvik.vm.usap_pool_enabled"])
             self.assertEqual("13800000", merged["debug.sf.late.sf.duration"])
@@ -82,6 +89,33 @@ class PerformanceTests(unittest.TestCase):
             self.assertEqual("1", merged["persist.sys.gc_booster.enable"])
             self.assertEqual("true", merged["persist.sys.enable_inputopts"])
             self.assertEqual("false", merged["persist.sys.stability.PrereadEnable"])
+            self.assertEqual("6-7", merged["persist.sys.miui_animator_sched.bigcores"])
+            self.assertEqual("6-7", merged["persist.sys.miui_animator_sched.big_prime_cores"])
+            self.assertEqual("true", merged["persist.sys.turbosched.local.viptask.balance.enable"])
+            self.assertEqual("link,priority", merged["persist.sys.turbosched.policy_list"])
+
+    def test_init_rc_contains_champion_mt6789_stack(self):
+        rc = (Path(__file__).resolve().parents[1] / "patches/init.x6833b_hyperos4.rc").read_text(encoding="utf-8")
+        for expected in (
+            "setprop debug.renderengine.backend skiagl",
+            "setprop debug.renderengine.blur_algorithm kawase",
+            "setprop debug.hwui.renderer skiavk",
+            "setprop persist.sys.miui_animator_sched.bigcores 6-7",
+            "write /proc/sys/vm/vfs_cache_pressure 50",
+            "write /proc/sys/kernel/sched_schedstats 0",
+            "write /proc/sys/kernel/sched_latency_ns 6000000",
+            "write /dev/cpuctl/display/cpu.uclamp.min 35",
+            "write /dev/cpuctl/foreground/cpu.uclamp.min 15",
+            "write /sys/block/sdc/queue/scheduler none",
+            "write /sys/kernel/ged/hal/loading_base_dvfs_step 12",
+            "write /sys/module/ged/parameters/g_fb_dvfs_threshold 50",
+            "write /sys/kernel/fpsgo/fbt/boost_ta 1",
+            "write /sys/kernel/fpsgo/fbt/ultra_rescue 1",
+            "write /sys/kernel/fpsgo/fbt/thrm_temp_th 75",
+            "write /sys/kernel/fpsgo/fstb/adopt_low_fps 0",
+            "write /sys/kernel/fpsgo/fstb/margin_mode 2",
+        ):
+            self.assertIn(expected, rc)
 
     def test_diagnostic_uses_effective_values_not_requested_properties(self):
         props = check.parse_props("[vendor.debug.sf.hwc.min.duration]: [2000000]\n"

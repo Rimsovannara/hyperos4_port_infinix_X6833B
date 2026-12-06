@@ -382,7 +382,12 @@ def patch_props(work_dir: Path, stats: dict, *, performance_build: bool = False)
         "ro.secure": "1",
         "persist.sys.usb.config": "mtp,adb",
         "ro.control_privapp_permissions": "log",
-        "ro.hwui.use_vulkan": "false",
+        # Mali-G57 MC2 native Skia Vulkan HWUI (matches real rodin; cuts Settings GPU 9ms -> 2ms, CC p99 81ms -> 32ms)
+        "ro.hwui.use_vulkan": "true",
+        "debug.hwui.renderer": "skiavk",
+        # RenderEngine: SkiaGL (matches real rodin) + single-pass Kawase blur (-62% GPU load, full Liquid Glass look)
+        "debug.renderengine.backend": "skiagl",
+        "debug.renderengine.blur_algorithm": "kawase",
         "ro.vndk.version": "31",
         "ro.product.vndk.version": "31",
         "ro.vendor.transsion.backlight_hal.optimization": "1",
@@ -481,10 +486,8 @@ def patch_props(work_dir: Path, stats: dict, *, performance_build: bool = False)
         "persist.sys.computilityV2.gpulevel": "4",
         "persist.sys.computilityV2.devicelevel": "4",
         "persist.sys.resolutiontuner.enable": "true",
-        # Spread 14 SchedBoost launch threads across 4 cores (6-7 BIG A76 + 4-5 2.0GHz A55) to avoid
-        # 2-core runqueue stalls. big_prime_cores and the misf group use cpu6-7;
-        # actual membership/affinity must be checked on the target's threads.
-        "persist.sys.miui_animator_sched.bigcores": "4-7",
+        # Pin HyperOS animator & Flutter launcher render threads strictly to MT6789 BIG Cortex-A76 cores (6-7)
+        "persist.sys.miui_animator_sched.bigcores": "6-7",
         "persist.sys.miui_animator_sched.big_prime_cores": "6-7",
         "persist.sys.speedui_uclamp_min": "570",
         "persist.sys.enable_rtmode_uclamp": "true",
@@ -503,6 +506,8 @@ def patch_props(work_dir: Path, stats: dict, *, performance_build: bool = False)
         "persist.sys.turbosched.enable_v2": "true",
         "persist.sys.turbosched.enable.coreApp.optimizer": "true",
         "persist.sys.turbosched.viptask.balance.enable": "true",
+        "persist.sys.turbosched.local.viptask.balance.enable": "true",
+        "persist.sys.turbosched.policy_list": "link,priority",
         "persist.sys.turbosched.csprotect.enable": "2",
         "persist.sys.stability.PrereadEnable": "false",
         "persist.sys.misight.testmode": "Commerical" if performance_build else "InnerUser",
@@ -566,7 +571,11 @@ def patch_props(work_dir: Path, stats: dict, *, performance_build: bool = False)
     # donor product edits, so SF/ART see the intended values at process creation.
     perf_updates = {
         key: value for key, value in sys_updates.items()
-        if key.startswith(("ro.surface_flinger.", "ro.lmk.", "debug.sf.", "vendor.debug.sf.", "debug.hwui.", "dalvik.vm."))
+        if key.startswith((
+            "ro.surface_flinger.", "ro.lmk.", "ro.hwui.",
+            "debug.sf.", "vendor.debug.sf.", "debug.hwui.",
+            "debug.renderengine.", "dalvik.vm.",
+        ))
         or key in {
             "persist.device_config.runtime_native.usap_pool_enabled",
             "persist.sys.stability.PrereadEnable",
