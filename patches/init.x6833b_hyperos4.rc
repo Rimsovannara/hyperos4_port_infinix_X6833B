@@ -1,0 +1,25 @@
+# Early boot diagnostics & ADB helper for Experimental HyperOS 4 Port on Infinix Note 30 (X6833B)
+# Brings up USB ADB early and logs boot milestones to kmsg/pstore for R&D debugging.
+
+on early-init
+    write /dev/kmsg "HYPEROS4_X6833B: early-init reached"
+
+on init
+    write /dev/kmsg "HYPEROS4_X6833B: init reached"
+    setprop ro.adb.secure 0
+    setprop ro.debuggable 1
+    setprop ro.control_privapp_permissions log
+    setprop persist.logd.size 4M
+
+on post-fs
+    write /dev/kmsg "HYPEROS4_X6833B: post-fs reached"
+
+on post-fs-data
+    write /dev/kmsg "HYPEROS4_X6833B: post-fs-data reached"
+    setprop persist.sys.usb.config mtp,adb
+    setprop sys.usb.config mtp,adb
+    start adbd
+
+on boot
+    write /dev/kmsg "HYPEROS4_X6833B: boot trigger reached"
+    start adbd

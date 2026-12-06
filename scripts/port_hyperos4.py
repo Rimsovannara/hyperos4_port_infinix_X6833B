@@ -1,0 +1,429 @@
+#!/usr/bin/env python3
+"""Experimental HyperOS 4 (Android 17 / rodin) -> Infinix Note 30 (X6833B) Porting Engine.
+
+Runs on Linux x86_64 (GitHub Actions runner) against extracted EROFS trees from
+rodin's official HyperOS 4 OTA payload (system, product, system_ext, mi_ext):
+  1. Merges mi_ext into system/product/system_ext (X6833B super has no mi_ext partition).
+  2. Applies debloat & rodin/mt6899 hardware-conflict pruning to fit X6833B's 10.17 GB super.
+  3. Patches build.props for X6833B (1080x2460, 480dpi, mt6789, no cust_erofs, no tango, early ADB).
+  4. Patches bpfloader.rc / netd.rc to prevent kernel 5.10.136 hard-reboot on newer BPF progs.
+  5. Registers VNDK 31 in system_ext VINTF manifest & installs early boot diagnostic RC.
+  6. Syncs fs_config & file_contexts cleanly for mkfs.erofs repacking.
+"""
+
+import argparse
+import glob
+import json
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+
+def log(msg: str) -> None:
+    print(f"[port_hyperos4] {msg}", flush=True)
+
+
+def load_lines(path: Path) -> list[str]:
+    if not path.exists():
+        return []
+    return path.read_text(encoding="utf-8", errors="replace").splitlines()
+
+
+def write_lines(path: Path, lines: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def comment_props(prop_path: Path, patterns: list[str]) -> int:
+    if not prop_path.exists():
+        return 0
+    lines = load_lines(prop_path)
+    out = []
+    changed = 0
+    compiled = [re.compile(rf"^\s*({p})\s*=") for p in patterns]
+    for line in lines:
+        if any(rx.match(line) for rx in compiled):
+            out.append(f"# [X6833B-port] {line}")
+            changed += 1
+        else:
+            out.append(line)
+    if changed:
+        write_lines(prop_path, out)
+    return changed
+
+
+def set_props(prop_path: Path, updates: dict[str, str]) -> int:
+    if not prop_path.exists():
+        prop_path.parent.mkdir(parents=True, exist_ok=True)
+        lines = []
+    else:
+        lines = load_lines(prop_path)
+    seen = set()
+    out = []
+    for line in lines:
+        m = re.match(r"^\s*([^#=\s]+)\s*=", line)
+        if m and m.group(1) in updates:
+            k = m.group(1)
+            out.append(f"{k}={updates[k]}")
+            seen.add(k)
+        else:
+            out.append(line)
+    missing = [f"{k}={v}" for k, v in updates.items() if k not in seen]
+    if missing:
+        out.append("")
+        out.append("# Added by HyperOS 4 X6833B experimental port pipeline")
+        out.extend(missing)
+    write_lines(prop_path, out)
+    return len(updates)
+
+
+def copy_tree_merge(src: Path, dst: Path) -> list[Path]:
+    """Merge directory tree src into dst, returning list of newly created/copied paths under dst."""
+    copied: list[Path] = []
+    if not src.exists():
+        return copied
+    for root, dirs, files in os.walk(src, followlinks=False):
+        rel = Path(root).relative_to(src)
+        target_dir = dst / rel
+        if not target_dir.exists():
+            target_dir.mkdir(parents=True, exist_ok=True)
+            copied.append(target_dir)
+        for d in dirs:
+            sp = Path(root) / d
+            dp = target_dir / d
+            if sp.is_symlink():
+                if dp.exists() or dp.is_symlink():
+                    dp.unlink()
+                os.symlink(os.readlink(sp), dp)
+                copied.append(dp)
+        for f in files:
+            sp = Path(root) / f
+            dp = target_dir / f
+            if dp.exists() or dp.is_symlink():
+                if dp.is_dir() and not dp.is_symlink():
+                    shutil.rmtree(dp)
+                else:
+                    dp.unlink()
+            if sp.is_symlink():
+                os.symlink(os.readlink(sp), dp)
+            else:
+                shutil.copy2(sp, dp)
+            copied.append(dp)
+    return copied
+
+
+def merge_mi_ext(work_dir: Path, stats: dict) -> None:
+    mi_ext = work_dir / "mi_ext"
+    if not mi_ext.exists():
+        log("WARN: mi_ext directory not found, skipping merge")
+        return
+
+    log("Merging mi_ext into product, system/system, and system_ext...")
+    mappings = [
+        (mi_ext / "product", work_dir / "product"),
+        (mi_ext / "system", work_dir / "system" / "system"),
+        (mi_ext / "system_ext", work_dir / "system_ext"),
+    ]
+    total_merged = 0
+    for src, dst in mappings:
+        if src.exists():
+            copied = copy_tree_merge(src, dst)
+            total_merged += len(copied)
+            log(f"  merged {src.relative_to(work_dir)} -> {dst.relative_to(work_dir)} ({len(copied)} entries)")
+
+    # Append mi_ext/etc/build.prop into product/etc/build.prop (excluding conflicting props)
+    mi_ext_prop = mi_ext / "etc" / "build.prop"
+    prod_prop = work_dir / "product" / "etc" / "build.prop"
+    if mi_ext_prop.exists() and prod_prop.exists():
+        skip_prefixes = (
+            "ro.mi_ext.",
+            "ro.product.mi_ext.",
+            "ro.miui.support.system.app.uninstall.v2",
+            "ro.miui.cust_erofs",
+        )
+        extra = [
+            ln for ln in load_lines(mi_ext_prop)
+            if ln.strip() and not ln.strip().startswith("#") and not ln.startswith(skip_prefixes)
+        ]
+        if extra:
+            lines = load_lines(prod_prop)
+            lines.append("")
+            lines.append("# Merged from mi_ext/etc/build.prop")
+            lines.extend(extra)
+            write_lines(prod_prop, lines)
+            log(f"  appended {len(extra)} props from mi_ext/etc/build.prop into product/etc/build.prop")
+
+    # Keep /mi_ext -> /system/mi_ext and /mi_product -> /system/mi_product symlinks
+    for mi_name in ("mi_ext", "mi_product"):
+        sys_mi = work_dir / "system" / "system" / mi_name
+        sys_mi.mkdir(parents=True, exist_ok=True)
+        root_mi = work_dir / "system" / mi_name
+        if root_mi.exists() or root_mi.is_symlink():
+            if root_mi.is_dir() and not root_mi.is_symlink():
+                shutil.rmtree(root_mi)
+            else:
+                root_mi.unlink()
+        os.symlink(f"/system/{mi_name}", root_mi)
+
+    # Also merge mi_product/product into product if non-empty (HyperOS 4 partition)
+    mi_product_prod = work_dir / "mi_product" / "product"
+    if mi_product_prod.exists():
+        copied = copy_tree_merge(mi_product_prod, work_dir / "product")
+        total_merged += len(copied)
+        log(f"  merged mi_product/product -> product ({len(copied)} entries)")
+
+    stats["mi_ext_merged_entries"] = total_merged
+
+
+def apply_debloat(work_dir: Path, debloat_file: Path, stats: dict) -> None:
+    if not debloat_file.exists():
+        return
+    removed = 0
+    bytes_freed = 0
+    for raw in load_lines(debloat_file):
+        pat = raw.strip()
+        if not pat or pat.startswith("#"):
+            continue
+        matches = glob.glob(str(work_dir / pat))
+        for m in matches:
+            p = Path(m)
+            if not (p.exists() or p.is_symlink()):
+                continue
+            if p.is_dir() and not p.is_symlink():
+                for sub in p.rglob("*"):
+                    if sub.is_file() and not sub.is_symlink():
+                        bytes_freed += sub.stat().st_size
+                shutil.rmtree(p)
+            else:
+                if p.is_file() and not p.is_symlink():
+                    bytes_freed += p.stat().st_size
+                p.unlink()
+            removed += 1
+    log(f"Debloat removed {removed} targets, freed {bytes_freed / 1048576:.1f} MiB")
+    stats["debloat_removed"] = removed
+    stats["debloat_freed_mib"] = round(bytes_freed / 1048576, 1)
+
+
+def patch_props(work_dir: Path, stats: dict) -> None:
+    sys_prop = work_dir / "system" / "system" / "build.prop"
+    prod_prop = work_dir / "product" / "etc" / "build.prop"
+    sext_prop = work_dir / "system_ext" / "etc" / "build.prop"
+
+    # Comment incompatible Xiaomi/rodin/Android17-only props
+    c_prod = comment_props(prod_prop, [
+        r"ro\.miui\.cust_erofs",
+        r"ro\.miui\.has_cust_partition",
+        r"ro\.miui\.preinstall_to_data",
+        r"ro\.miui\.cust_img_path",
+        r"ro\.miui\.product_to_cust",
+        r"ro\.miui\.support\.system\.app\.uninstall\.v2",
+        r"ro\.display\.enable_pwm_switch",
+        r"ro\.miui\.cust_dm_path",
+        r"ro\.miui\.restrict_imei",
+    ])
+    c_sys = comment_props(sys_prop, [
+        r"tango\.enabled",
+        r"tango\.debug",
+        r"tango\.pretrans\..*",
+        r"ro\.miui\.cust_erofs",
+        r"ro\.miui\.has_cust_partition",
+    ])
+
+    # Apply X6833B hardware + display + early ADB R&D debugging properties
+    set_props(sys_prop, {
+        "ro.product.system.brand": "Infinix",
+        "ro.product.system.manufacturer": "INFINIX",
+        "ro.product.system.device": "Infinix-X6833B",
+        "ro.product.system.model": "Infinix NOTE 30",
+        "ro.product.system.name": "X6833B-GL",
+        "ro.sf.lcd_density": "480",
+        "ro.treble.enabled": "true",
+        "ro.adb.secure": "0",
+        "ro.debuggable": "1",
+        "ro.secure": "0",
+        "persist.sys.usb.config": "mtp,adb",
+        "ro.control_privapp_permissions": "log",
+        "ro.hwui.use_vulkan": "false",
+        "ro.vndk.version": "31",
+        "ro.product.vndk.version": "31",
+    })
+    set_props(prod_prop, {
+        "ro.product.product.brand": "Infinix",
+        "ro.product.product.manufacturer": "INFINIX",
+        "ro.product.product.device": "Infinix-X6833B",
+        "ro.product.product.model": "Infinix NOTE 30",
+        "ro.product.product.marketname": "Infinix NOTE 30",
+        "ro.sf.lcd_density": "480",
+        "persist.miui.density_v2": "480",
+        "ro.miui.notch": "1",
+        "ro.mi.os.soc.vendor": "mtk",
+        "ro.miui.has_cust_partition": "false",
+        "ro.miui.preinstall_to_data": "0",
+    })
+    if sext_prop.exists():
+        set_props(sext_prop, {
+            "ro.product.system_ext.device": "Infinix-X6833B",
+            "ro.product.system_ext.model": "Infinix NOTE 30",
+        })
+    log(f"Patched build.props (commented {c_prod} product + {c_sys} system incompatible props)")
+    stats["props_commented"] = c_prod + c_sys
+
+
+def patch_kernel510_init_shims(work_dir: Path, repo_dir: Path, stats: dict) -> None:
+    """Make bpfloader / early init non-fatal on kernel 5.10.136 & install X6833B diagnostic rc."""
+    init_dir = work_dir / "system" / "system" / "etc" / "init"
+    patched_rcs = []
+    for name in ("bpfloader.rc", "netd.rc", "hwservicemanager.rc", "apexd.rc"):
+        rc = init_dir / name
+        if not rc.exists():
+            continue
+        txt = rc.read_text(encoding="utf-8", errors="replace")
+        orig = txt
+        if name == "bpfloader.rc":
+            txt = re.sub(r"^\s*reboot_on_failure\b.*$", "    # [X6833B-5.10] disabled reboot_on_failure", txt, flags=re.M)
+            txt = re.sub(r"^\s*critical\b.*$", "    # [X6833B-5.10] disabled critical", txt, flags=re.M)
+        elif name == "apexd.rc":
+            txt = re.sub(r"^\s*reboot_on_failure\b.*$", "    # [X6833B-5.10] disabled reboot_on_failure", txt, flags=re.M)
+        if txt != orig:
+            rc.write_text(txt, encoding="utf-8")
+            patched_rcs.append(name)
+
+    # Install early boot kmsg + ADB diagnostic rc
+    diag_src = repo_dir / "patches" / "init.x6833b_hyperos4.rc"
+    if diag_src.exists() and init_dir.exists():
+        shutil.copy2(diag_src, init_dir / "init.x6833b_hyperos4.rc")
+        patched_rcs.append("init.x6833b_hyperos4.rc(added)")
+
+    log(f"Applied kernel 5.10.136 init shims: {patched_rcs}")
+    stats["patched_init_rcs"] = patched_rcs
+
+
+def patch_vintf_vndk31(work_dir: Path, vndk31_apex: Path | None, stats: dict) -> None:
+    """Register VNDK 31 in system_ext VINTF manifest and inject com.android.vndk.v31.apex if supplied."""
+    sext_manifest = work_dir / "system_ext" / "etc" / "vintf" / "manifest.xml"
+    if sext_manifest.exists():
+        txt = sext_manifest.read_text(encoding="utf-8", errors="replace")
+        if "<version>31</version>" not in txt and "</manifest>" in txt:
+            block = "    <vendor-ndk>\n        <version>31</version>\n    </vendor-ndk>\n</manifest>"
+            txt = txt.replace("</manifest>", block, 1)
+            sext_manifest.write_text(txt, encoding="utf-8")
+            log("Added <vendor-ndk><version>31</version></vendor-ndk> to system_ext/etc/vintf/manifest.xml")
+            stats["vintf_vndk31_added"] = True
+
+    if vndk31_apex and vndk31_apex.exists():
+        apex_dir = work_dir / "system_ext" / "apex"
+        apex_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(vndk31_apex, apex_dir / "com.android.vndk.v31.apex")
+        log(f"Injected {vndk31_apex.name} into system_ext/apex/")
+        stats["vndk31_apex_injected"] = True
+
+
+def sync_erofs_configs(work_dir: Path, part: str) -> tuple[Path, Path]:
+    """Reconcile extract.erofs config/<part>_fs_config and <part>_file_contexts with modified tree."""
+    cfg_dir = work_dir / "config"
+    fs_cfg = cfg_dir / f"{part}_fs_config"
+    fc_cfg = cfg_dir / f"{part}_file_contexts"
+    part_dir = work_dir / part
+
+    existing_fs: dict[str, str] = {}
+    for ln in load_lines(fs_cfg):
+        parts = ln.strip().split()
+        if parts:
+            existing_fs[parts[0]] = ln.strip()
+
+    existing_fc = load_lines(fc_cfg)
+    fc_paths = {ln.split()[0] for ln in existing_fc if ln.strip() and not ln.strip().startswith("#")}
+
+    # Determine default label for new entries
+    default_ctx = {
+        "system": "u:object_r:system_file:s0",
+        "product": "u:object_r:system_file:s0",
+        "system_ext": "u:object_r:system_file:s0",
+    }.get(part, "u:object_r:system_file:s0")
+
+    new_fs_lines = []
+    if "/" in existing_fs:
+        new_fs_lines.append(existing_fs["/"])
+    else:
+        new_fs_lines.append("/ 0 0 0755")
+
+    if part in existing_fs:
+        new_fs_lines.append(existing_fs[part])
+    else:
+        new_fs_lines.append(f"{part} 0 0 0755")
+
+    added_fs = 0
+    added_fc = 0
+    for root, dirs, files in os.walk(part_dir, followlinks=False):
+        dirs.sort()
+        files.sort()
+        rel_root = Path(root).relative_to(part_dir)
+        for name in dirs + files:
+            full = Path(root) / name
+            rel = (rel_root / name).as_posix()
+            fs_key = f"{part}/{rel}"
+            alt_key = rel
+            if fs_key in existing_fs:
+                new_fs_lines.append(existing_fs[fs_key])
+            elif alt_key in existing_fs:
+                new_fs_lines.append(existing_fs[alt_key])
+            else:
+                if full.is_symlink():
+                    uid_gid_mode = "0 0 0644"
+                elif full.is_dir():
+                    uid_gid_mode = "0 2000 0755" if rel.endswith("/bin") or rel == "bin" else "0 0 0755"
+                elif "/bin/" in f"/{rel}" or rel.endswith(".sh"):
+                    uid_gid_mode = "0 2000 0755"
+                else:
+                    uid_gid_mode = "0 0 0644"
+                new_fs_lines.append(f"{fs_key} {uid_gid_mode}")
+                added_fs += 1
+
+            fc_pat = "/" + re.escape(fs_key)
+            if fc_pat not in fc_paths and (f"/{fs_key}") not in fc_paths:
+                ctx = default_ctx
+                if part == "system" and "/" not in rel:
+                    ctx = "u:object_r:rootfs:s0"
+                elif "/lib/" in f"/{rel}" or "/lib64/" in f"/{rel}":
+                    ctx = "u:object_r:system_lib_file:s0"
+                elif "/etc/init/" in f"/{rel}":
+                    ctx = "u:object_r:system_file:s0"
+                existing_fc.append(f"{fc_pat} {ctx}")
+                fc_paths.add(fc_pat)
+                added_fc += 1
+
+    write_lines(fs_cfg, new_fs_lines)
+    write_lines(fc_cfg, existing_fc)
+    log(f"Synced {part} EROFS configs: +{added_fs} fs_config, +{added_fc} file_contexts")
+    return fs_cfg, fc_cfg
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--work-dir", required=True, type=Path)
+    ap.add_argument("--repo-dir", required=True, type=Path)
+    ap.add_argument("--vndk31-apex", type=Path, default=None)
+    ap.add_argument("--skip-debloat", action="store_true")
+    args = ap.parse_args()
+
+    stats: dict = {"target": "Infinix-X6833B", "donor": "rodin-OS4.0.4.0.XOJCNXM"}
+    merge_mi_ext(args.work_dir, stats)
+    if not args.skip_debloat:
+        apply_debloat(args.work_dir, args.repo_dir / "config" / "debloat.txt", stats)
+    patch_props(args.work_dir, stats)
+    patch_kernel510_init_shims(args.work_dir, args.repo_dir, stats)
+    patch_vintf_vndk31(args.work_dir, args.vndk31_apex, stats)
+
+    for part in ("system", "product", "system_ext"):
+        if (args.work_dir / part).exists():
+            sync_erofs_configs(args.work_dir, part)
+
+    report_path = args.work_dir / "port_report.json"
+    report_path.write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
+    log(f"Porting step completed cleanly -> {report_path}")
+
+
+if __name__ == "__main__":
+    main()

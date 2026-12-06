@@ -1,0 +1,78 @@
+# Debloat & rodin-hardware-conflict removal list for HyperOS 4 -> Infinix Note 30 (X6833B)
+# Paths are relative to each extracted partition root (product/, system/system/, system_ext/).
+# Keeps core HyperOS UI, launcher, SystemUI, Settings, Phone, Messages, Gallery, SecurityCenter.
+
+# Preinstalled third-party China APKs (huge space savings)
+product/data-app/*
+product/priv-app/MIService
+product/priv-app/MSA
+product/priv-app/AnalyticsCore
+product/priv-app/YellowPage
+product/priv-app/ContentExtension
+product/priv-app/QuickSearchBox
+product/priv-app/PersonalAssistant
+product/priv-app/MIUIBrowser
+product/priv-app/MIUIVideo
+product/priv-app/MIUIMusic
+product/priv-app/MiGameCenterSDKService
+product/priv-app/MiGameCenter
+product/priv-app/NewHome
+product/priv-app/MiBrowserGlobal
+product/priv-app/SogouInput
+product/priv-app/BaiduIME
+product/priv-app/Iflytek*
+
+# Heavy AI / XiaoAI / Cloud services (incompatible or large on X6833B)
+product/app/AiAsstVision
+product/app/MiAiEngine
+product/app/XiaoAi*
+product/app/VoiceAssist*
+product/app/VoiceTrigger*
+product/priv-app/AiAsstVision
+product/priv-app/MiAiEngine
+product/priv-app/XiaoAi*
+product/priv-app/VoiceAssist*
+product/priv-app/VoiceTrigger*
+product/ai/*
+
+# Xiaomi hardware/carrier services specific to China / rodin (UWB, Mipay, CarWith, SmartHome)
+product/app/Mipay
+product/app/TSMClient
+product/app/UPTsmService
+product/app/PaymentService
+product/app/NextPay
+product/app/MiLink*
+product/app/CarWith*
+product/app/MIUISuperMarket
+product/app/MiShop*
+product/app/MiFinance*
+product/app/MiCloudSync
+product/app/CloudBackup
+product/app/BugReport
+product/app/HybridPlatform
+product/app/HybridAccessory
+product/app/MiDrive
+product/app/Health
+product/app/Notes
+product/app/Compass
+product/app/MIUIEmail
+product/app/MIUIScanner
+product/app/MiuiBugReport
+product/app/Youpin*
+product/app/Wallet*
+product/priv-app/Mipay
+product/priv-app/TSMClient
+product/priv-app/UPTsmService
+product/priv-app/MIUISuperMarket
+product/priv-app/MiShare
+
+# rodin / mt6899 / UWB hardware overlays that conflict with X6833B (mt6789)
+product/overlay/*rodin*
+product/overlay/*Rodin*
+product/overlay/*mt6899*
+product/overlay/*Uwb*
+product/overlay/*uwb*
+product/overlay/*sec_overlay*
+system/system/app/*Uwb*
+system_ext/app/*Uwb*
+system_ext/priv-app/*Uwb*
