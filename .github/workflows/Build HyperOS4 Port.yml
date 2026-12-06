@@ -310,14 +310,14 @@ jobs:
           sudo apt-get install -y -qq rsync openssh-client
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-          printf '%s\n' "$SF_SSH_KEY" > ~/.ssh/sf_key
+          printf '%s\n' "$SF_SSH_KEY" | tr -d '\r' > ~/.ssh/sf_key
           chmod 600 ~/.ssh/sf_key
           ssh-keyscan -H frs.sourceforge.net >> ~/.ssh/known_hosts 2>/dev/null
           DEST_PATH="/home/frs/project/${SF_PROJECT}/"
           cp "$OUT_DIR/SHA256SUMS.txt" "$OUT_DIR/${ZIP_NAME}.sha256"
           echo "Uploading single unsplit $ZIP_NAME to ${SF_USERNAME}@frs.sourceforge.net:${DEST_PATH} ..."
           rsync -avP --timeout=120 \
-            -e "ssh -i ~/.ssh/sf_key -o StrictHostKeyChecking=yes -o ServerAliveInterval=30" \
+            -e "ssh -i ~/.ssh/sf_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30" \
             "$OUT_DIR/$ZIP_NAME" "$OUT_DIR/${ZIP_NAME}.sha256" \
             "${SF_USERNAME}@frs.sourceforge.net:${DEST_PATH}"
           echo "SF_URL=https://sourceforge.net/projects/${SF_PROJECT}/files/${ZIP_NAME}/download" >> "$GITHUB_ENV"

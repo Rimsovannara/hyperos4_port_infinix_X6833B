@@ -67,7 +67,7 @@ jobs:
           fi
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-          printf '%s\n' "$SF_SSH_KEY" > ~/.ssh/sf_key
+          printf '%s\n' "$SF_SSH_KEY" | tr -d '\r' > ~/.ssh/sf_key
           chmod 600 ~/.ssh/sf_key
           ssh-keyscan -H frs.sourceforge.net >> ~/.ssh/known_hosts 2>/dev/null
 
@@ -85,7 +85,7 @@ jobs:
 
           echo "Uploading $ZIP_NAME to ${SF_USERNAME}@frs.sourceforge.net:${DEST_PATH} ..."
           rsync -avP --timeout=120 \
-            -e "ssh -i ~/.ssh/sf_key -o StrictHostKeyChecking=yes -o ServerAliveInterval=30" \
+            -e "ssh -i ~/.ssh/sf_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30" \
             "$ZIP_NAME" "${ZIP_NAME}.sha256" \
             "${SF_USERNAME}@frs.sourceforge.net:${DEST_PATH}"
 
