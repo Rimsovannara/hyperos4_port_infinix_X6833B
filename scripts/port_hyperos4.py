@@ -386,23 +386,35 @@ def patch_props(work_dir: Path, stats: dict) -> None:
         "ro.vndk.version": "31",
         "ro.product.vndk.version": "31",
         "ro.vendor.transsion.backlight_hal.optimization": "1",
-        # 120Hz SurfaceFlinger & HWUI low-latency pipeline tuning (-20.6ms early / -18.6ms late phase)
+        # 120Hz SurfaceFlinger & HWUI pipeline tuned for Mali-G57 MC2 GPU headroom (matching rodin's
+        # 13.8-15.6ms SF window + true 2ms HWC min duration via vendor.debug.sf.hwc.min.duration)
+        "vendor.debug.sf.hwc.min.duration": "2000000",
+        "debug.sf.high_fps.hwc.min.duration": "2000000",
         "debug.sf.hwc.min.duration": "2000000",
         "debug.sf.late.app.duration": "11100000",
-        "debug.sf.late.sf.duration": "7500000",
+        "debug.sf.late.sf.duration": "13800000",
         "debug.sf.early.app.duration": "11100000",
-        "debug.sf.early.sf.duration": "9500000",
+        "debug.sf.early.sf.duration": "15600000",
         "debug.sf.earlyGl.app.duration": "11100000",
-        "debug.sf.earlyGl.sf.duration": "11500000",
+        "debug.sf.earlyGl.sf.duration": "16600000",
         "debug.sf.high_fps.early.app.duration": "11100000",
-        "debug.sf.high_fps.early.sf.duration": "9500000",
+        "debug.sf.high_fps.early.sf.duration": "15600000",
         "debug.sf.high_fps.earlyGl.app.duration": "11100000",
-        "debug.sf.high_fps.earlyGl.sf.duration": "11500000",
+        "debug.sf.high_fps.earlyGl.sf.duration": "16600000",
         "debug.sf.high_fps.late.app.duration": "11100000",
-        "debug.sf.high_fps.late.sf.duration": "7500000",
+        "debug.sf.high_fps.late.sf.duration": "13800000",
         "debug.sf.default_idle_timer_ms": "1100",
         "debug.sf.set_idle_timer_ms": "1100",
         "debug.hwui.initialize_gl_always": "1",
+        # Match rodin's 4-buffer swapchain (< PresentLatencyTracker 5-frame overflow cap; overrides vendor=6)
+        "ro.surface_flinger.max_frame_buffer_acquired_buffers": "4",
+        "ro.surface_flinger.enable_frame_rate_override": "false",
+        # Enable USAP pre-forked Zygote pool for faster cold app startups (-80 to -150ms)
+        "dalvik.vm.usap_pool_enabled": "true",
+        "dalvik.vm.usap_pool_size_max": "3",
+        "dalvik.vm.usap_pool_size_min": "1",
+        "dalvik.vm.usap_refill_threshold": "1",
+        "persist.device_config.runtime_native.usap_pool_enabled": "true",
         # Keep Helio G99 BIG Cortex-A76 cores (6-7) dedicated to UI during dex2oat/GetApps updates
         "dalvik.vm.dex2oat-threads": "4",
         "dalvik.vm.background-dex2oat-threads": "2",
@@ -452,8 +464,9 @@ def patch_props(work_dir: Path, stats: dict) -> None:
         "persist.sys.computilityV2.gpulevel": "4",
         "persist.sys.computilityV2.devicelevel": "4",
         "persist.sys.resolutiontuner.enable": "true",
-        # MT6789 Helio G99 BIG Cortex-A76 cores are cpu6-7 (not rodin's 4-7)
-        "persist.sys.miui_animator_sched.bigcores": "6-7",
+        # Spread 14 SchedBoost launch threads across 4 cores (6-7 BIG A76 + 4-5 2.0GHz A55) to avoid
+        # 2-core runqueue stalls while keeping big_prime_cores & /dev/cpuset/misf strictly on cpu6-7
+        "persist.sys.miui_animator_sched.bigcores": "4-7",
         "persist.sys.miui_animator_sched.big_prime_cores": "6-7",
         "persist.sys.speedui_uclamp_min": "570",
         "persist.sys.enable_rtmode_uclamp": "true",
@@ -610,6 +623,40 @@ def patch_surfaceflinger_for_hwc23(work_dir: Path, stats: dict) -> None:
         raise RuntimeError(f"Failed to patch HidlComposer::getDisplayConnectionType in {sf_lib}")
     log("Patched system_ext/lib64/libsurfaceflinger.so for HWC 2.3 getDisplayConnectionType")
     stats["surfaceflinger_patched"] = "system_ext/lib64/libsurfaceflinger.so"
+
+
+def patch_schedboost_config(work_dir: Path, stats: dict) -> None:
+    """Tune /system_ext/etc/schedboost_config.xml MTK_GPU_AND_CPU_BOOST_LIST for Helio G99 (MT6789).
+
+    Donor rodin targets a 3-cluster Dimensity SoC (causing libPowerHal '[getCPUFreq] error cid:2'
+    on every touch/launch) and sets GPU min OPP=35 (~520 MHz on MT6789's 0..44 OPP scale where
+    OPP 0 = 1100 MHz and OPP 44 = 390 MHz). Tune strictly for MT6789's 2 clusters (2.0 / 2.2 GHz)
+    and high Mali-G57 MC2 GPU OPP=4 (~1050 MHz) during app-launch, scroll, and Liquid Glass blur.
+    """
+    cfg = work_dir / "system_ext" / "etc" / "schedboost_config.xml"
+    if not cfg.exists():
+        log("WARN: system_ext/etc/schedboost_config.xml not found, skipping Helio G99 boost patch")
+        return
+    txt = cfg.read_text(encoding="utf-8", errors="replace")
+    m = re.search(
+        r'(<ConfigGroup\s+name="MTK_GPU_AND_CPU_BOOST_LIST"\s*>)(.*?)(</ConfigGroup>)',
+        txt,
+        flags=re.S,
+    )
+    if not m:
+        raise RuntimeError(f"MTK_GPU_AND_CPU_BOOST_LIST block not found in {cfg}")
+
+    body = m.group(2)
+    body = re.sub(r'(<param\s+key="0x00400000"\s*>)[^<]*(</param>)', r"\g<1>2000000\g<2>", body)
+    body = re.sub(r'(<param\s+key="0x00400100"\s*>)[^<]*(</param>)', r"\g<1>2200000\g<2>", body)
+    body = re.sub(r'^[ \t]*<param\s+key="0x00400200"\s*>[^<]*</param>[ \t]*\r?\n?', "", body, flags=re.M)
+    body = re.sub(r'(<param\s+key="0x00c00000"\s*>)[^<]*(</param>)', r"\g<1>4\g<2>", body)
+
+    new_txt = txt[: m.start(2)] + body + txt[m.end(2) :]
+    ET.fromstring(new_txt)
+    cfg.write_text(new_txt, encoding="utf-8")
+    log("Patched system_ext/etc/schedboost_config.xml for MT6789 (2-cluster 2.0/2.2GHz, GPU OPP 4)")
+    stats["schedboost_config_patched"] = "system_ext/etc/schedboost_config.xml"
 
 
 def install_x6833b_overlays(
@@ -835,6 +882,7 @@ def main() -> None:
     patch_vintf_vndk31(args.work_dir, args.vndk31_apex, stats)
     patch_libutils_for_kernel510(args.work_dir, stats)
     patch_surfaceflinger_for_hwc23(args.work_dir, stats)
+    patch_schedboost_config(args.work_dir, stats)
     install_x6833b_overlays(args.work_dir, args.repo_dir, args.build_tools_dir, stats)
 
     mi_fs, mi_fc = load_mi_ext_metadata(args.work_dir)

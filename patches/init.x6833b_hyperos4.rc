@@ -20,29 +20,39 @@ on init
     setprop vendor.debug.sf.cpupolicy 0
     setprop vendor.debug.sf.cpupolicy.upbound_uclamp_max_ll 1024
 
-    # Override ALL SIX X6833B vendor/build.prop legacy 60Hz SurfaceFlinger timings BEFORE SF starts:
-    # Cuts early app phase from -47.6ms -> -20.6ms and normal app phase from -35.6ms -> -18.6ms
-    # (removes ~3.3 frames of touch/animation latency at 120Hz!)
+    # Override ALL SIX X6833B vendor/build.prop legacy 60Hz SurfaceFlinger timings + MTK HWC min
+    # duration BEFORE SF starts. Gives Mali-G57 MC2 proper 13.8-16.6ms GPU headroom (matching
+    # rodin's 13.8ms high_fps SF window) while cutting app phase from -47.6ms -> -24.9/-26.7ms
+    # and fixing libsurfaceflinger's hidden 23ms vendor.debug.sf.hwc.min.duration default!
+    setprop vendor.debug.sf.hwc.min.duration 2000000
+    setprop debug.sf.high_fps.hwc.min.duration 2000000
     setprop debug.sf.hwc.min.duration 2000000
     setprop debug.sf.late.app.duration 11100000
-    setprop debug.sf.late.sf.duration 7500000
+    setprop debug.sf.late.sf.duration 13800000
     setprop debug.sf.early.app.duration 11100000
-    setprop debug.sf.early.sf.duration 9500000
+    setprop debug.sf.early.sf.duration 15600000
     setprop debug.sf.earlyGl.app.duration 11100000
-    setprop debug.sf.earlyGl.sf.duration 11500000
+    setprop debug.sf.earlyGl.sf.duration 16600000
     setprop debug.sf.high_fps.early.app.duration 11100000
-    setprop debug.sf.high_fps.early.sf.duration 9500000
+    setprop debug.sf.high_fps.early.sf.duration 15600000
     setprop debug.sf.high_fps.earlyGl.app.duration 11100000
-    setprop debug.sf.high_fps.earlyGl.sf.duration 11500000
+    setprop debug.sf.high_fps.earlyGl.sf.duration 16600000
     setprop debug.sf.high_fps.late.app.duration 11100000
-    setprop debug.sf.high_fps.late.sf.duration 7500000
+    setprop debug.sf.high_fps.late.sf.duration 13800000
     setprop debug.sf.default_idle_timer_ms 1100
     setprop debug.sf.set_idle_timer_ms 1100
     setprop debug.hwui.initialize_gl_always 1
 
-    # Match MT6789 Helio G99 CPU topology: cpu0-5=A55 LITTLE (cap 348), cpu6-7=A76 BIG (cap 1024)
-    setprop persist.sys.miui_animator_sched.bigcores 6-7
+    # Match MT6789 Helio G99: spread 14 SchedBoost launch threads across 4 cores (4-7: 2x BIG A76
+    # + 2x 2.0GHz A55) to prevent 2-core runqueue stalls, while keeping big_prime_cores on 6-7
+    setprop persist.sys.miui_animator_sched.bigcores 4-7
     setprop persist.sys.miui_animator_sched.big_prime_cores 6-7
+
+    # Enable USAP pre-forked Zygote pool for faster cold app launches
+    setprop dalvik.vm.usap_pool_enabled true
+    setprop dalvik.vm.usap_pool_size_max 3
+    setprop dalvik.vm.usap_pool_size_min 1
+    setprop dalvik.vm.usap_refill_threshold 1
 
     # Pin ART dex2oat strictly to LITTLE A55 cores (0-5 / 0-3) so app installs/GetApps updates
     # never steal Helio G99's two BIG Cortex-A76 cores (6-7) from UI & animations
@@ -98,6 +108,8 @@ on boot
     # Balance zRAM swappiness (vendor default 180 caused kswapd0 84% CPU thrashing on Helio G99)
     write /proc/sys/vm/swappiness 100
     write /proc/sys/vm/watermark_scale_factor 20
+    # Keep MIUI SurfaceFlinger dedicated cpuset strictly on Helio G99 BIG Cortex-A76 cores (6-7)
+    write /dev/cpuset/misf/cpus 6-7
     start adbd
 
 # Re-clamp dex2oat immediately after MIUI's system_perf_init sets 6/4/6 threads
@@ -109,19 +121,28 @@ on property:init.svc.system_perf_init=stopped
     setprop dalvik.vm.background-dex2oat-cpu-set 0,1,2,3
     setprop persist.dalvik.vm.dex2oat-threads 4
 
-# Queue a second-stage post-boot action so it runs STRICTLY AFTER vendor init.project.rc
-# (which writes swappiness=180) and init.mt6789.rc (which writes watermark_scale_factor=200)
-# on sys.boot_completed=1.
+# Queue second-stage post-boot actions so they run STRICTLY AFTER vendor init.mt6789.rc
+# (watermark_scale_factor=200) and multi-condition init.project.rc (swapon_all + swappiness=180).
 on property:sys.boot_completed=1
     setprop sys.x6833b.post_boot 1
 
 on property:sys.x6833b.post_boot=1
-    write /dev/kmsg "HYPEROS4_X6833B: applying post-boot Helio G99 VM and dex2oat tuning"
+    write /dev/kmsg "HYPEROS4_X6833B: applying post-boot Helio G99 VM, misf, and dex2oat tuning"
     write /proc/sys/vm/swappiness 100
     write /proc/sys/vm/watermark_scale_factor 20
+    write /dev/cpuset/misf/cpus 6-7
     setprop dalvik.vm.dex2oat-threads 4
     setprop dalvik.vm.background-dex2oat-threads 2
     setprop dalvik.vm.boot-dex2oat-threads 4
     setprop dalvik.vm.dex2oat-cpu-set 0,1,2,3,4,5
     setprop dalvik.vm.background-dex2oat-cpu-set 0,1,2,3
     setprop persist.dalvik.vm.dex2oat-threads 4
+
+on property:sys.boot_completed=1 && property:persist.vendor.swapfile_enable=true && property:ro.vendor.memfusion2_2.support=true
+    setprop sys.x6833b.post_boot 2
+
+on property:sys.x6833b.post_boot=2
+    write /dev/kmsg "HYPEROS4_X6833B: overriding vendor memfusion swappiness=180 -> 100"
+    write /proc/sys/vm/swappiness 100
+    write /proc/sys/vm/watermark_scale_factor 20
+    write /dev/cpuset/misf/cpus 6-7
