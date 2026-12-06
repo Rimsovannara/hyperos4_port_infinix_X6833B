@@ -129,7 +129,7 @@ jobs:
             fi
           done
           ls -la "$WORK_DIR/extracted" "$WORK_DIR/extracted/config"
-          head -n 10 "$WORK_DIR/extracted/config/system_fs_config" "$WORK_DIR/extracted/config/system_file_contexts" || true
+          head -n 6 "$WORK_DIR/extracted/config/"*_fs_config "$WORK_DIR/extracted/config/"*_file_contexts "$WORK_DIR/extracted/config/"*_mkfs_options || true
           df -h
 
       - name: Apply HyperOS 4 -> Infinix Note 30 (X6833B) port patches
@@ -150,17 +150,34 @@ jobs:
           mkdir -p "$WORK_DIR/repacked"
           COMP="${{ inputs.erofs_compression || 'lz4hc,9' }}"
           for part in system product system_ext; do
-            echo "Repacking ${part}.img (EROFS -z${COMP})..."
+            MP=$(cat "$WORK_DIR/extracted/config/${part}_mount_point" 2>/dev/null || echo "/${part}")
+            echo "Repacking ${part}.img (EROFS -z${COMP}, --mount-point=${MP})..."
             "$TOOLS_DIR/mkfs.erofs" \
               -z"${COMP}" \
               -T 1230768000 \
-              --mount-point="/${part}" \
+              --mount-point="${MP}" \
               --fs-config-file="$WORK_DIR/extracted/config/${part}_fs_config" \
               --file-contexts="$WORK_DIR/extracted/config/${part}_file_contexts" \
               "$WORK_DIR/repacked/${part}.img" \
               "$WORK_DIR/extracted/${part}"
             rm -rf "$WORK_DIR/extracted/${part}"
           done
+
+          echo "Verifying repacked system.img permissions and SELinux contexts..."
+          mkdir -p "$WORK_DIR/verify_sys"
+          "$TOOLS_DIR/extract.erofs" -i "$WORK_DIR/repacked/system.img" -o "$WORK_DIR/verify_sys" -x
+          grep -E '(system/bin/init|system/bin/sh|x6833b_hyperos4)($| )' \
+            "$WORK_DIR/verify_sys/config/system_fs_config" \
+            "$WORK_DIR/verify_sys/config/system_file_contexts" || true
+          if ! grep -Eq '(^|/)system/bin/init[[:space:]]+0[[:space:]]+[0-9]+[[:space:]]+0?755' "$WORK_DIR/verify_sys/config/system_fs_config"; then
+            echo "::error::Repacked system.img has broken /system/bin/init permissions!"
+            exit 1
+          fi
+          if ! grep -Eq '(^|/)system/bin/init[[:space:]]+u:object_r:init_exec:s0' "$WORK_DIR/verify_sys/config/system_file_contexts"; then
+            echo "::error::Repacked system.img has broken /system/bin/init SELinux context!"
+            exit 1
+          fi
+          rm -rf "$WORK_DIR/verify_sys"
           ls -lh "$WORK_DIR/repacked"
 
           SYSTEM_SIZE=$(stat -c%s "$WORK_DIR/repacked/system.img")

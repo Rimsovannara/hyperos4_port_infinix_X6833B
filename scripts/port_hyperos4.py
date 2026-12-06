@@ -272,29 +272,39 @@ def patch_props(work_dir: Path, stats: dict) -> None:
 
 
 def patch_kernel510_init_shims(work_dir: Path, repo_dir: Path, stats: dict) -> None:
-    """Make bpfloader / early init non-fatal on kernel 5.10.136 & install X6833B diagnostic rc."""
-    init_dir = work_dir / "system" / "system" / "etc" / "init"
+    """Make Android 17 BPF loaders / apexd non-fatal on kernel 5.10.136 & install X6833B diagnostic rc."""
+    rc_targets = [
+        work_dir / "system" / "system" / "etc" / "init" / "bpfloader.rc",
+        work_dir / "system" / "system" / "etc" / "init" / "netbpfload.rc",
+        work_dir / "system" / "system" / "etc" / "init" / "apexd.rc",
+        work_dir / "system_ext" / "etc" / "init" / "hyper_bpfloader.rc",
+    ]
     patched_rcs = []
-    for name in ("bpfloader.rc", "netd.rc", "hwservicemanager.rc", "apexd.rc"):
-        rc = init_dir / name
+    for rc in rc_targets:
         if not rc.exists():
             continue
         txt = rc.read_text(encoding="utf-8", errors="replace")
         orig = txt
-        if name == "bpfloader.rc":
-            txt = re.sub(r"^\s*reboot_on_failure\b.*$", "    # [X6833B-5.10] disabled reboot_on_failure", txt, flags=re.M)
+        txt = re.sub(r"^\s*reboot_on_failure\b.*$", "    # [X6833B-5.10] disabled reboot_on_failure", txt, flags=re.M)
+        if rc.name in ("bpfloader.rc", "netbpfload.rc", "hyper_bpfloader.rc"):
             txt = re.sub(r"^\s*critical\b.*$", "    # [X6833B-5.10] disabled critical", txt, flags=re.M)
-        elif name == "apexd.rc":
-            txt = re.sub(r"^\s*reboot_on_failure\b.*$", "    # [X6833B-5.10] disabled reboot_on_failure", txt, flags=re.M)
+            # Prevent indefinite init hang on kernel 5.10.136 if Android 17 BPF progs fail to verify
+            txt = re.sub(
+                r"^(\s*)wait_for_prop\s+bpf\.progs_loaded\s+1\s*$",
+                r"\1# [X6833B-5.10] non-blocking fallback if BPF verifier rejects A17 progs on 5.10\n\1setprop bpf.progs_loaded 1",
+                txt,
+                flags=re.M,
+            )
         if txt != orig:
             rc.write_text(txt, encoding="utf-8")
-            patched_rcs.append(name)
+            patched_rcs.append(rc.relative_to(work_dir).as_posix())
 
     # Install early boot kmsg + ADB diagnostic rc
+    init_dir = work_dir / "system" / "system" / "etc" / "init"
     diag_src = repo_dir / "patches" / "init.x6833b_hyperos4.rc"
     if diag_src.exists() and init_dir.exists():
         shutil.copy2(diag_src, init_dir / "init.x6833b_hyperos4.rc")
-        patched_rcs.append("init.x6833b_hyperos4.rc(added)")
+        patched_rcs.append("system/system/etc/init/init.x6833b_hyperos4.rc(added)")
 
     log(f"Applied kernel 5.10.136 init shims: {patched_rcs}")
     stats["patched_init_rcs"] = patched_rcs
@@ -320,55 +330,125 @@ def patch_vintf_vndk31(work_dir: Path, vndk31_apex: Path | None, stats: dict) ->
         stats["vndk31_apex_injected"] = True
 
 
-def sync_erofs_configs(work_dir: Path, part: str) -> tuple[Path, Path]:
-    """Reconcile extract.erofs config/<part>_fs_config and <part>_file_contexts with modified tree."""
+def unescape_fc_path(pat: str) -> str:
+    return re.sub(r"\\(.)", r"\1", pat)
+
+
+def load_mi_ext_metadata(work_dir: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """Load original UID/GID/mode/caps and SELinux contexts from mi_ext configs for merged files."""
+    cfg_dir = work_dir / "config"
+    mi_fs: dict[str, str] = {}
+    mi_fc: dict[str, str] = {}
+    for ln in load_lines(cfg_dir / "mi_ext_fs_config"):
+        parts = ln.strip().split(None, 1)
+        if len(parts) == 2:
+            norm = parts[0].lstrip("/")
+            if norm.startswith("mi_ext/"):
+                norm = norm[len("mi_ext/"):]
+            mi_fs[norm] = parts[1]
+    for ln in load_lines(cfg_dir / "mi_ext_file_contexts"):
+        parts = ln.strip().split()
+        if len(parts) >= 2 and not ln.strip().startswith("#"):
+            norm = unescape_fc_path(parts[0]).lstrip("/")
+            if norm.startswith("mi_ext/"):
+                norm = norm[len("mi_ext/"):]
+            mi_fc[norm] = parts[-1]
+    return mi_fs, mi_fc
+
+
+def sync_erofs_configs(work_dir: Path, part: str, mi_fs: dict[str, str], mi_fc: dict[str, str]) -> tuple[Path, Path]:
+    """Reconcile extract.erofs config/<part>_fs_config and <part>_file_contexts preserving exact format."""
     cfg_dir = work_dir / "config"
     fs_cfg = cfg_dir / f"{part}_fs_config"
     fc_cfg = cfg_dir / f"{part}_file_contexts"
     part_dir = work_dir / part
 
+    existing_fs_lines = load_lines(fs_cfg)
     existing_fs: dict[str, str] = {}
-    for ln in load_lines(fs_cfg):
-        parts = ln.strip().split()
-        if parts:
-            existing_fs[parts[0]] = ln.strip()
+    for ln in existing_fs_lines:
+        s = ln.strip()
+        if not s:
+            continue
+        key = s.split()[0]
+        existing_fs[key] = s
 
     existing_fc = load_lines(fc_cfg)
-    fc_paths = {ln.split()[0] for ln in existing_fc if ln.strip() and not ln.strip().startswith("#")}
+    fc_exact: set[str] = set()
+    fc_unescaped: set[str] = set()
+    for ln in existing_fc:
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        pat = s.split()[0]
+        fc_exact.add(pat)
+        fc_unescaped.add(unescape_fc_path(pat))
 
-    # Determine default label for new entries
-    default_ctx = {
-        "system": "u:object_r:system_file:s0",
-        "product": "u:object_r:system_file:s0",
-        "system_ext": "u:object_r:system_file:s0",
-    }.get(part, "u:object_r:system_file:s0")
-
-    new_fs_lines = []
-    if "/" in existing_fs:
-        new_fs_lines.append(existing_fs["/"])
-    else:
-        new_fs_lines.append("/ 0 0 0755")
-
-    if part in existing_fs:
-        new_fs_lines.append(existing_fs[part])
-    else:
-        new_fs_lines.append(f"{part} 0 0 0755")
-
-    added_fs = 0
-    added_fc = 0
+    # Walk partition once
+    walk_entries: list[tuple[str, Path]] = []
     for root, dirs, files in os.walk(part_dir, followlinks=False):
         dirs.sort()
         files.sort()
         rel_root = Path(root).relative_to(part_dir)
         for name in dirs + files:
-            full = Path(root) / name
             rel = (rel_root / name).as_posix()
-            fs_key = f"{part}/{rel}"
-            alt_key = rel
-            if fs_key in existing_fs:
-                new_fs_lines.append(existing_fs[fs_key])
-            elif alt_key in existing_fs:
-                new_fs_lines.append(existing_fs[alt_key])
+            walk_entries.append((rel, Path(root) / name))
+
+    # Auto-detect exact key format used by extract.erofs (e.g. erofs-tools v1.9.4 uses "/<rel>" or "/<part>/<rel>")
+    sample_rels = [rel for rel, _ in walk_entries[:200]]
+    fs_templates = [
+        ("slash_rel", lambda r: f"/{r}"),
+        ("slash_part_rel", lambda r: f"/{part}/{r}"),
+        ("bare_rel", lambda r: r),
+        ("bare_part_rel", lambda r: f"{part}/{r}"),
+    ]
+    fs_scores = {name: sum(1 for r in sample_rels if fn(r) in existing_fs) for name, fn in fs_templates}
+    best_fs_name, best_fs_fn = max(fs_templates, key=lambda kv: fs_scores[kv[0]])
+
+    fc_templates = [
+        ("slash_rel", lambda r: f"/{r}"),
+        ("slash_part_rel", lambda r: f"/{part}/{r}"),
+    ]
+    fc_scores = {name: sum(1 for r in sample_rels if fn(r) in fc_unescaped) for name, fn in fc_templates}
+    best_fc_name, best_fc_fn = max(fc_templates, key=lambda kv: fc_scores[kv[0]])
+
+    # Determine mount point for mkfs.erofs matching the detected fs_config/file_contexts prefix
+    mount_point = f"/{part}" if "part_rel" in best_fs_name else "/"
+    mkfs_opts_file = cfg_dir / f"{part}_mkfs_options"
+    if mkfs_opts_file.exists():
+        m = re.search(r"--mount-point[=\s]+(\S+)", mkfs_opts_file.read_text(encoding="utf-8", errors="replace"))
+        if m:
+            mount_point = m.group(1).strip('"\'')
+    (cfg_dir / f"{part}_mount_point").write_text(mount_point + "\n", encoding="utf-8")
+
+    log(
+        f"[{part}] detected fs_config={best_fs_name} ({fs_scores[best_fs_name]}/{len(sample_rels)}), "
+        f"file_contexts={best_fc_name} ({fc_scores[best_fc_name]}/{len(sample_rels)}), mount_point={mount_point}"
+    )
+
+    # Preserve root / lost+found header entries from original fs_config
+    new_fs_lines: list[str] = []
+    header_keys = ("/", "/lost+found", part, f"/{part}", f"{part}/lost+found", f"/{part}/lost+found")
+    seen_keys: set[str] = set()
+    for hk in header_keys:
+        if hk in existing_fs and hk not in seen_keys:
+            new_fs_lines.append(existing_fs[hk])
+            seen_keys.add(hk)
+    if not new_fs_lines:
+        new_fs_lines.append("/ 0 0 0755")
+
+    matched_fs = 0
+    added_fs = 0
+    added_fc = 0
+    for rel, full in walk_entries:
+        fs_key = best_fs_fn(rel)
+        if fs_key in existing_fs:
+            new_fs_lines.append(existing_fs[fs_key])
+            matched_fs += 1
+        else:
+            # Check if this entry was merged from mi_ext (preserve original mi_ext mode/caps!)
+            mi_rel = f"product/{rel}" if part == "product" else (rel if part == "system" else f"system_ext/{rel}")
+            if mi_rel in mi_fs:
+                new_fs_lines.append(f"{fs_key} {mi_fs[mi_rel]}")
             else:
                 if full.is_symlink():
                     uid_gid_mode = "0 0 0644"
@@ -379,24 +459,41 @@ def sync_erofs_configs(work_dir: Path, part: str) -> tuple[Path, Path]:
                 else:
                     uid_gid_mode = "0 0 0644"
                 new_fs_lines.append(f"{fs_key} {uid_gid_mode}")
-                added_fs += 1
+            added_fs += 1
 
-            fc_pat = "/" + re.escape(fs_key)
-            if fc_pat not in fc_paths and (f"/{fs_key}") not in fc_paths:
-                ctx = default_ctx
-                if part == "system" and "/" not in rel:
+        fc_raw = best_fc_fn(rel)
+        if fc_raw not in fc_unescaped:
+            fc_pat = "/" + re.escape(fc_raw.lstrip("/"))
+            if fc_pat not in fc_exact:
+                mi_rel = f"product/{rel}" if part == "product" else (rel if part == "system" else f"system_ext/{rel}")
+                if mi_rel in mi_fc:
+                    ctx = mi_fc[mi_rel]
+                elif part == "system" and "/" not in rel:
                     ctx = "u:object_r:rootfs:s0"
                 elif "/lib/" in f"/{rel}" or "/lib64/" in f"/{rel}":
                     ctx = "u:object_r:system_lib_file:s0"
-                elif "/etc/init/" in f"/{rel}":
+                else:
                     ctx = "u:object_r:system_file:s0"
                 existing_fc.append(f"{fc_pat} {ctx}")
-                fc_paths.add(fc_pat)
+                fc_exact.add(fc_pat)
+                fc_unescaped.add(fc_raw)
                 added_fc += 1
+
+    total_entries = len(walk_entries)
+    hit_pct = (100.0 * matched_fs / total_entries) if total_entries else 100.0
+    log(
+        f"Synced {part} EROFS configs: preserved {matched_fs}/{total_entries} ({hit_pct:.1f}%), "
+        f"+{added_fs} fs_config, +{added_fc} file_contexts"
+    )
+    if existing_fs and total_entries >= 50 and hit_pct < 80.0:
+        sample_existing = list(existing_fs.keys())[:8]
+        raise RuntimeError(
+            f"fs_config match rate for {part} is only {hit_pct:.1f}%! "
+            f"Refusing to pack broken permissions. Sample existing keys: {sample_existing}, sample rels: {sample_rels[:5]}"
+        )
 
     write_lines(fs_cfg, new_fs_lines)
     write_lines(fc_cfg, existing_fc)
-    log(f"Synced {part} EROFS configs: +{added_fs} fs_config, +{added_fc} file_contexts")
     return fs_cfg, fc_cfg
 
 
@@ -416,9 +513,10 @@ def main() -> None:
     patch_kernel510_init_shims(args.work_dir, args.repo_dir, stats)
     patch_vintf_vndk31(args.work_dir, args.vndk31_apex, stats)
 
+    mi_fs, mi_fc = load_mi_ext_metadata(args.work_dir)
     for part in ("system", "product", "system_ext"):
         if (args.work_dir / part).exists():
-            sync_erofs_configs(args.work_dir, part)
+            sync_erofs_configs(args.work_dir, part, mi_fs, mi_fc)
 
     report_path = args.work_dir / "port_report.json"
     report_path.write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
