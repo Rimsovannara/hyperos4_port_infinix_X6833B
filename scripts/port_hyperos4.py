@@ -301,10 +301,13 @@ def patch_device_features_xml(work_dir: Path, stats: dict) -> None:
     txt = src.read_text(encoding="utf-8", errors="replace")
     replacements = [
         (r'(<bool\s+name="support_aod"\s*>)[^<]*(</bool>)', r"\g<1>false\g<2>"),
+        (r'(<bool\s+name="support_ir"\s*>)[^<]*(</bool>)', r"\g<1>false\g<2>"),
         (r'(<integer\s+name="fod_solution"\s*>)[^<]*(</integer>)', r"\g<1>0\g<2>"),
         (r'(<bool\s+name="support_hdr_hbm_brighten"\s*>)[^<]*(</bool>)', r"\g<1>false\g<2>"),
         (r'(<bool\s+name="support_dolby_version_brighten"\s*>)[^<]*(</bool>)', r"\g<1>false\g<2>"),
         (r'(<bool\s+name="support_manual_brightness_boost"\s*>)[^<]*(</bool>)', r"\g<1>false\g<2>"),
+        (r'(<bool\s+name="support_power_seg_bpf_track"\s*>)[^<]*(</bool>)', r"\g<1>false\g<2>"),
+        (r'(<bool\s+name="support_power_seg_thermal_log_track"\s*>)[^<]*(</bool>)', r"\g<1>false\g<2>"),
         (r'(<integer\s+name="cpu_max_freq"\s*>)[^<]*(</integer>)', r"\g<1>220\g<2>"),
         (r'(<integer\s+name="defaultFps"\s*>)[^<]*(</integer>)', r"\g<1>120\g<2>"),
         (
@@ -332,7 +335,7 @@ def patch_props(work_dir: Path, stats: dict) -> None:
     prod_prop = work_dir / "product" / "etc" / "build.prop"
     sext_prop = work_dir / "system_ext" / "etc" / "build.prop"
 
-    # Comment incompatible Xiaomi/rodin/Android17-only props
+    # Comment incompatible Xiaomi/rodin/MT6899/5G/Android17-only props
     c_prod = comment_props(prod_prop, [
         r"ro\.miui\.cust_erofs",
         r"ro\.miui\.has_cust_partition",
@@ -342,6 +345,14 @@ def patch_props(work_dir: Path, stats: dict) -> None:
         r"ro\.display\.enable_pwm_switch",
         r"ro\.miui\.cust_dm_path",
         r"ro\.miui\.restrict_imei",
+        # CRITICAL Helio G99 fixes: donor rodin set sf.cpupolicy=1 (clamped SF to uclamp.max=262
+        # LITTLE A55 cores only!), disabled vendor zRAM, and enabled 5G/VoNR on a 4G SoC!
+        r"vendor\.debug\.sf\.cpupolicy",
+        r"vendor\.zram\.disable",
+        r"ro\.vendor\.radio\.5g",
+        r"persist\.vendor\.vonr_setting_support",
+        r"ro\.vendor\.bt\.taglogenable",
+        r"persist\.vendor\.connsys\.coredump\.mode",
     ])
     c_sys = comment_props(sys_prop, [
         r"tango\.enabled",
@@ -349,7 +360,12 @@ def patch_props(work_dir: Path, stats: dict) -> None:
         r"tango\.pretrans\..*",
         r"ro\.miui\.cust_erofs",
         r"ro\.miui\.has_cust_partition",
+        r"persist\.vendor\.mdlog\.need_dump",
+        r"persist\.vendor\.MB\.wifisalog",
     ])
+    c_sext = comment_props(sext_prop, [
+        r"ro\.miui\.has_cust_partition",
+    ]) if sext_prop.exists() else 0
 
     # Apply X6833B hardware + 120Hz SurfaceFlinger + low-overhead ADB properties
     set_props(sys_prop, {
@@ -382,9 +398,13 @@ def patch_props(work_dir: Path, stats: dict) -> None:
         "debug.sf.set_idle_timer_ms": "1100",
         "debug.hwui.initialize_gl_always": "1",
         "ro.surface_flinger.supports_background_blur": "1",
-        "ro.surface_flinger.uclamp.min": "328",
+        # 350 > Helio G99 LITTLE A55 capacity (348), ensuring SF composites 120Hz blur on BIG A76 cores
+        "ro.surface_flinger.uclamp.min": "350",
         "ro.surface_flinger.set_touch_timer_ms": "1100",
         "ro.surface_flinger.game_default_frame_rate_override": "120",
+        "vendor.debug.sf.cpupolicy": "0",
+        "persist.vendor.mdlog.need_dump": "0",
+        "persist.vendor.MB.wifisalog": "0",
         # Disable 24/7 background Perfetto SystemUI tracing & JDWP overhead
         "persist.debug.perfetto.persistent_sysui_tracing_for_bugreport": "0",
         "persist.traced.enable": "0",
@@ -425,15 +445,62 @@ def patch_props(work_dir: Path, stats: dict) -> None:
         "persist.sys.speedui_uclamp_min": "570",
         "persist.sys.enable_rtmode_uclamp": "true",
         "persist.sys.usap_pool_enabled": "true",
+        # Lean Helio G99 precache: keep core HyperOS UI hot, avoid precaching heavy CN social apps
+        "persist.sys.precache.number": "2",
+        "persist.sys.precache.appstrs1": "com.miui.home,com.android.systemui,com.android.settings",
+        "persist.sys.precache.appstrs2": "com.miui.gallery,com.android.thememanager,com.miui.securitycenter",
+        # Disable 20+ MT6899 background telemetry/leak-abort/coredump monitors to free Helio G99 CPU & I/O
+        "persist.sys.enable_miui_coredump": "false",
+        "persist.sys.debug.enable_scout_memory_monitor": "false",
+        "persist.sys.debug.enable_scout_memory_resume": "false",
+        "persist.sys.support_power_seg_thermal_log_track": "false",
+        "persist.sys.support_power_seg_bpf_track": "false",
+        "persist.sys.stability.enable_sentinel_resource_monitor": "false",
+        "persist.sys.stability.enable_rss_monitor": "false",
+        "persist.sys.stability.enable_process_exit_monitor": "false",
+        "persist.sys.stability.enable_thread_monitor": "false",
+        "persist.sys.stability.enable_dmabuf_monitor": "false",
+        "persist.sys.stability.enable_fd_monitor": "false",
+        "persist.sys.stability.enable_slab_monitor": "false",
+        "persist.sys.stability.monitor_third_party_app": "false",
+        "persist.sys.stability.enable_res_leak_abort": "false",
         "persist.sys.stability.enable_pss_leak_abort": "false",
+        "persist.sys.stability.enable_fd_leak_abort": "false",
+        "persist.sys.stability.enable_thread_leak_abort": "false",
+        "persist.sys.stability.window_monitor.enabled": "false",
+        "persist.sys.stability.nativehang.enable": "false",
+        "persist.sys.stability.nativehangII.enable": "false",
+        "persist.sys.stability.report_app_launch.enable": "false",
+        "persist.sys.stability.miui_fbo_enable": "false",
+        "persist.sys.stability.picwatch": "false",
+        "persist.sys.stability.f2fsTrackEnable": "false",
     })
     if sext_prop.exists():
         set_props(sext_prop, {
             "ro.product.system_ext.device": "Infinix-X6833B",
             "ro.product.system_ext.model": "Infinix NOTE 30",
+            "persist.sys.stability.enable_sentinel_resource_monitor": "false",
+            "persist.sys.stability.enable_rss_monitor": "false",
+            "persist.sys.stability.enable_process_exit_monitor": "false",
+            "persist.sys.stability.enable_thread_monitor": "false",
+            "persist.sys.stability.enable_dmabuf_monitor": "false",
+            "persist.sys.stability.enable_fd_monitor": "false",
+            "persist.sys.stability.enable_slab_monitor": "false",
+            "persist.sys.stability.monitor_third_party_app": "false",
+            "persist.sys.stability.enable_res_leak_abort": "false",
+            "persist.sys.stability.enable_pss_leak_abort": "false",
+            "persist.sys.stability.enable_fd_leak_abort": "false",
+            "persist.sys.stability.enable_thread_leak_abort": "false",
+            "persist.sys.stability.window_monitor.enabled": "false",
+            "persist.sys.stability.nativehang.enable": "false",
+            "persist.sys.stability.nativehangII.enable": "false",
+            "persist.sys.stability.report_app_launch.enable": "false",
+            "persist.sys.stability.miui_fbo_enable": "false",
+            "persist.sys.stability.picwatch": "false",
+            "persist.sys.stability.f2fsTrackEnable": "false",
         })
-    log(f"Patched build.props (commented {c_prod} product + {c_sys} system incompatible props)")
-    stats["props_commented"] = c_prod + c_sys
+    log(f"Patched build.props (commented {c_prod} product + {c_sys} system + {c_sext} system_ext incompatible props)")
+    stats["props_commented"] = c_prod + c_sys + c_sext
 
 
 def patch_kernel510_init_shims(work_dir: Path, repo_dir: Path, stats: dict) -> None:

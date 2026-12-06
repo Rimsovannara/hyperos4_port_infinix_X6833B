@@ -1,20 +1,25 @@
-# Minimal hardware-conflict removal list for Authentic Original HyperOS 4 China Port (X6833B)
+# Helio G99 (MT6789) Optimized Authentic HyperOS 4 China Port Debloat List
 # Paths are relative to each extracted partition root (product/, system/system/, system_ext/).
 #
-# Full stock rodin OS4.0.4.0.XOJCNXM China ROM (system + product + system_ext + mi_ext) is
-# ~6.63 GiB, fitting comfortably inside X6833B's 7.43 GiB super port budget (~813 MiB headroom).
-# All original HyperOS 4 China apps, AI (XiaoAI), GetApps, Gallery, MediaEditor, Weather,
-# Clock, Calendar, Notes, Calculator, Recorders, MiBrowser, MiShare, MiCloud, and SecurityCenter
-# overlays are PRESERVED intact.
+# PRESERVES the full authentic HyperOS 4 China ROM experience:
+#   - All core CN system apps (Gallery, MediaEditor, Weather, Clock, Calendar, Notes, Calculator,
+#     ScreenRecorder, SoundRecorder, Downloads, Compass, Scanner, Cleaner, Wallpaper Carousel,
+#     ThemeStore, SecurityManager, Music, Video, Email, MiDrive, Huanji, GetApps/MIUISuperMarket)
+#   - Full HyperOS 4 UI, Liquid Glass v4, Control Center, HyperIsland, Lockscreen/MIUIAod,
+#     MiBrowser, PersonalAssistant, QuickSearchBox, MiShare, MiLink, MiCloud, XiaoAI / HyperAI
+#   - SecurityCenter phone UI overlay (signed_PLATFORM_*_sec_overlay)
 #
-# ONLY proven X6833B hardware/TEE incompatibilities are removed below:
+# REMOVES ONLY:
+#   1. Hardware/TEE incompatibilities on X6833B (MT6789 4G, no NFC pay, no IR blaster, no UWB)
+#   2. China ad/telemetry daemons & heavy shopping/duplicate-IME background bloat that waste
+#      Helio G99's 8GB LPDDR4X RAM & 2xA76 CPU (freely downloadable via GetApps if desired)
 
-# Xiaomi FindDevice depends on Xiaomi TEE HAL (vendor.xiaomi.hardware.mtdservice@1.1::IMTService)
-# which does not exist on X6833B, causing Setup Wizard Terms & Conditions ANR loop + hwservicemanager spam.
+# 1. Xiaomi FindDevice depends on Xiaomi TEE HAL (vendor.xiaomi.hardware.mtdservice@1.1::IMTService)
+#    missing on X6833B -> Setup Wizard Terms & Conditions ANR loop + hwservicemanager spam
 product/priv-app/MIUIFindDeviceCN
 product/priv-app/MIUIFindDevice*
 
-# rodin / mt6899 / UWB hardware overlays and services that conflict with X6833B (mt6789)
+# 2. rodin / mt6899 / UWB hardware overlays and services
 product/overlay/*rodin*
 product/overlay/*Rodin*
 product/overlay/*mt6899*
@@ -23,3 +28,34 @@ product/overlay/*uwb*
 system/system/app/*Uwb*
 system_ext/app/*Uwb*
 system_ext/priv-app/*Uwb*
+
+# 3. Missing hardware on Infinix Note 30 (no IR blaster, no China NFC UnionPay, no CarWith)
+product/data-app/XMRemoteController
+product/data-app/MIpay
+product/app/Mipay
+product/priv-app/Mipay
+product/app/TSMClient
+product/priv-app/TSMClient
+product/app/UPTsmService
+product/priv-app/UPTsmService
+product/app/NextPay
+product/app/PaymentService
+product/app/CarWith*
+
+# 4. China ad/analytics daemons & heavy shopping/duplicate-IME bloat (saves ~1 GiB + Helio G99 RAM)
+product/app/MSA
+product/priv-app/MSA
+product/app/AnalyticsCore
+product/priv-app/AnalyticsCore
+product/data-app/MiShop
+product/data-app/MIUIYoupin
+product/data-app/BaiduIME
+product/data-app/iFlytekIME
+product/data-app/MIUIGameCenter
+product/data-app/TinyGame
+product/data-app/MIUIDuokanReader
+product/data-app/wps-lite
+product/data-app/OS4VipAccount
+product/data-app/MIUIVirtualSim
+product/data-app/Health
+product/data-app/SmartHome

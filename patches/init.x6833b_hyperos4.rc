@@ -1,5 +1,5 @@
-# Early boot hardware, performance, display pacing, and ADB init config for
-# HyperOS 4 China Port (rodin OS4.0.4.0) on Infinix Note 30 (X6833B / Helio G99 MT6789)
+# Early boot hardware, Helio G99 (MT6789) performance, 120Hz display pacing, and ADB init config
+# for Authentic HyperOS 4 China Port (rodin OS4.0.4.0) on Infinix Note 30 (X6833B)
 
 on early-init
     write /dev/kmsg "HYPEROS4_X6833B: early-init reached"
@@ -14,8 +14,14 @@ on init
     setprop ro.control_privapp_permissions log
     setprop persist.logd.size 4M
 
+    # CRITICAL HELIO G99 FIX: Disable MTK sf.cpupolicy (donor rodin enabled it, which clamped
+    # surfaceflinger to uclamp.max=262 on X6833B, trapping SF on LITTLE A55 cores! Stock X6833B
+    # vendor explicitly disables it with vendor.debug.sf.cpupolicy=0.)
+    setprop vendor.debug.sf.cpupolicy 0
+    setprop vendor.debug.sf.cpupolicy.upbound_uclamp_max_ll 1024
+
     # Override X6833B vendor/build.prop legacy 60Hz SurfaceFlinger timings BEFORE surfaceflinger starts
-    # Eliminates 23ms HWC floor and 27.6ms SF stall, matching rodin 120Hz high-FPS pipeline
+    # Cuts HWC floor from 23ms -> 2ms and late SF duration from 27.6ms -> 15.6ms, matching 120Hz pipeline
     setprop debug.sf.hwc.min.duration 2000000
     setprop debug.sf.late.sf.duration 15600000
     setprop debug.sf.high_fps.early.app.duration 11100000
@@ -32,11 +38,36 @@ on init
     setprop persist.sys.miui_animator_sched.bigcores 6-7
     setprop persist.sys.miui_animator_sched.big_prime_cores 6-7
 
-    # Disable 24/7 background Perfetto SystemUI tracing & JDWP overhead while keeping ADB active
+    # Disable 24/7 background Perfetto/traced, JDWP, and heavy MT6899 telemetry monitors on Helio G99
     setprop persist.debug.perfetto.persistent_sysui_tracing_for_bugreport 0
     setprop persist.traced.enable 0
     setprop persist.debug.dalvik.vm.jdwp.enabled 0
+    setprop persist.sys.enable_miui_coredump false
+    setprop persist.sys.debug.enable_scout_memory_monitor false
+    setprop persist.sys.debug.enable_scout_memory_resume false
+    setprop persist.sys.stability.enable_sentinel_resource_monitor false
+    setprop persist.sys.stability.enable_rss_monitor false
+    setprop persist.sys.stability.enable_process_exit_monitor false
+    setprop persist.sys.stability.enable_thread_monitor false
+    setprop persist.sys.stability.enable_dmabuf_monitor false
+    setprop persist.sys.stability.enable_fd_monitor false
+    setprop persist.sys.stability.enable_slab_monitor false
+    setprop persist.sys.stability.monitor_third_party_app false
+    setprop persist.sys.stability.enable_res_leak_abort false
     setprop persist.sys.stability.enable_pss_leak_abort false
+    setprop persist.sys.stability.enable_fd_leak_abort false
+    setprop persist.sys.stability.enable_thread_leak_abort false
+    setprop persist.sys.stability.window_monitor.enabled false
+    setprop persist.sys.stability.nativehang.enable false
+    setprop persist.sys.stability.nativehangII.enable false
+    setprop persist.sys.stability.report_app_launch.enable false
+    setprop persist.sys.stability.miui_fbo_enable false
+    setprop persist.sys.stability.picwatch false
+    setprop persist.sys.stability.f2fsTrackEnable false
+    setprop persist.sys.support_power_seg_thermal_log_track false
+    setprop persist.sys.support_power_seg_bpf_track false
+    setprop persist.vendor.mdlog.need_dump 0
+    setprop persist.vendor.MB.wifisalog 0
 
 on post-fs
     write /dev/kmsg "HYPEROS4_X6833B: post-fs reached"
