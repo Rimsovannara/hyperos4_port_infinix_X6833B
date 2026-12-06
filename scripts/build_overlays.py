@@ -89,9 +89,13 @@ def build_one_overlay(
             "--v1-signing-enabled", "true",
             "--v2-signing-enabled", "true",
             "--v3-signing-enabled", "true",
+            "--v4-signing-enabled", "false",
             "--out", str(out_apk),
             str(aligned),
         ])
+        idsig = Path(f"{out_apk}.idsig")
+        if idsig.exists():
+            idsig.unlink()
     print(f"[build_overlays] Built signed RRO -> {out_apk} ({out_apk.stat().st_size} B)", flush=True)
 
 
