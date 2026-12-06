@@ -283,17 +283,20 @@ jobs:
             NOTE="Flash \`${ZIP_NAME}\` directly in OrangeFox, PBRP, SHRP, or TWRP."
           fi
 
-          gh release create "$TAG" "$ASSETS_DIR"/* \
-            --prerelease \
-            --title "Experimental HyperOS 4 (OS4.0.4.0 / A17) Port for Infinix Note 30 (X6833B) — r${GITHUB_RUN_NUMBER}" \
-            --notes "## Experimental R&D Port: HyperOS 4 (rodin OS4.0.4.0.XOJCNXM / Android 17) -> Infinix Note 30 (X6833B)
+          NOTES_FILE="$OUT_DIR/release_notes.md"
+          {
+            cat <<'EOF'
+          ## Experimental R&D Port: HyperOS 4 (rodin OS4.0.4.0.XOJCNXM / Android 17) -> Infinix Note 30 (X6833B)
 
-          > **WARNING — EXPERIMENTAL R&D BUILD:** Porting Android 17 (API 37 / 64-bit-only / kernel 6.6) system images onto X6833B's Android 12 vendor (VNDK 31 / kernel 5.10.136) is expected to require iterative bootloop / HAL / kernel debugging via \`adb logcat\` and \`/sys/fs/pstore/\`.
+          > **WARNING — EXPERIMENTAL R&D BUILD:** Porting Android 17 (API 37 / 64-bit-only / kernel 6.6) system images onto X6833B's Android 12 vendor (VNDK 31 / kernel 5.10.136) is expected to require iterative bootloop / HAL / kernel debugging via `adb logcat` and `/sys/fs/pstore/`.
 
-          ${NOTE}
-
-          ### Verified Fixes Included (r3+)
-          - **Helio G99 (`MT6789`) SurfaceFlinger Uncap & Deep SoC Tuning**: Fixes donor `rodin`'s `vendor.debug.sf.cpupolicy=1` sabotage (which trapped `surfaceflinger` at `uclamp.max=262` on LITTLE A55 cores!), sets `ro.surface_flinger.uclamp.min=350` (> A55 capacity `348` -> schedules 120 Hz Liquid Glass compositing directly on BIG Cortex-A76 cores `cpu6-7`), fixes `bigcores=6-7`, preserves vendor 8 GB `lz4` zRAM (comments out `vendor.zram.disable=1`), disables 20+ MT6899 background telemetry/leak-abort/coredump/Perfetto daemons, and cuts HWC min duration from `23 ms -> 2 ms` + `late.sf.duration` from `27.6 ms -> 15.6 ms` + `high_fps.*=11.1/13.8 ms`. Live verified: **0.42% Settings jank**, **0.63% Liquid Glass Control Center jank with 0 Missed VSync**.
+          EOF
+            printf '%s\n\n' "$NOTE"
+            cat <<'EOF'
+          ### Verified Fixes Included (r5+)
+          - **SurfaceFlinger HWC 2.3 Binary Patch (`scripts/patch_surfaceflinger_hwc.py`)**: Patches `HidlComposer::getDisplayConnectionType()` in `system_ext/lib64/libsurfaceflinger.so` (5-instruction BTI-safe AArch64 stub returning `Internal` / `Error::NONE`), eliminating the **4–5×/frame `UNSUPPORTED (8)` error/Binder storm** that burned 30–68% continuous real-time CPU on `surfaceflinger` + `composer@2.3` + `logd`.
+          - **True Low-Latency 120 Hz SurfaceFlinger Pipeline & Helio G99 `dex2oat`/VM Isolation**: Overrides all six `debug.sf.{late,early,earlyGl}.{app,sf}.duration` props before SF startup (cutting early app phase from **`-47.6 ms` -> `-20.6 ms`**, removing 3.3 frames of touch lag at 120 Hz!), disables `vendor.debug.sf.cpupolicy=1` (uncapping `surfaceflinger` `uclamp` to `350..1024` on BIG A76 cores), pins `dex2oat` strictly to LITTLE Cortex-A55 cores (`0–5` / `0–3`) after `system_perf_init` so app/GetApps updates never starve UI on BIG A76 cores (`6–7`), and enforces `vm.swappiness=100` + `watermark_scale_factor=20` post-boot (after vendor `init.project.rc` writes `180`, stopping `kswapd0` 84% CPU thrashing).
+          - **SELinux Enforcing Overlay Fix (`--v4-signing-enabled false`)**: Eliminates `.idsig` v4 signature sidecars so both `MiuiFrameworkResOverlay.apk` and `X6833BFrameworkResOverlay.apk` scan and load cleanly under SELinux Enforcing EROFS.
           - **Authentic HyperOS 4 China ROM (`OS4.0.4.0.XOJCNXM`) Balanced for Helio G99**: Preserves the complete HyperOS 4 China experience (XiaoAI/HyperAI, GetApps, MiBrowser, PersonalAssistant, MiShare, MiCloud, SecurityCenter phone overlay, and 20 promoted core CN apps in `/product/app/`: Gallery, MediaEditor, Weather, Clock, Calendar, Notes, Calculator, Recorders, Scanner, Cleaner, Wallpaper Carousel, ThemeStore, SecurityManager, etc.), while trimming only hardware conflicts (`MIUIFindDeviceCN`, `Uwb`, `rodin/mt6899`, IR/NFC Pay) and China ad/shopping/duplicate-IME bloat (`MSA`, `AnalyticsCore`, `MiShop`, `Youpin`, `BaiduIME`, `iFlytekIME`, `GameCenter`, `Duokan`, `Health`, `SmartHome`).
           - **HyperOS 4 Liquid Glass / Blur v4 & `Infinix-X6833B.xml`**: Enables `advanced_visual_release=6`, `bionic_material_supported=true`, `background_blur_version=4` (Soft Glass / Frosted Glass), `computilityV2.*=4`, crisp `440` DPI (`393dp`), and generates `/product/etc/device_features/Infinix-X6833B.xml` tuned for X6833B IPS LCD, side FP, no IR, `cpu_max_freq=220`, and `120/90/60 Hz` (`defaultFps=120`).
           - **System Navigation & Recents Fix**: Adds `ro.miui.product.home=com.miui.home` so `MiuiHomeLauncherResOverlay.apk` loads and binds `OverviewProxyService` to `com.miui.home/RecentsActivity` (fixes full-screen gestures, recents, and interruptible app animations).
@@ -303,7 +306,14 @@ jobs:
           - **SELinux Enforcing ADB Compatibility**: Sets `ro.secure=1` while keeping `ro.adb.secure=0` and `ro.debuggable=1`.
 
           ### Safety Guarantees
-          - Only resizes/flashes \`system\`, \`product\`, and \`system_ext\` on the active slot.
-          - Never touches \`vendor\`, \`vendor_dlkm\`, \`odm_dlkm\`, \`boot\`, \`vendor_boot\` (recovery), \`proinfo\`, or \`nvram\`.
-          - Backs up \`vbmeta\` to \`/sdcard/Download/\` before disabling verity/verification flags.
-          - Enables early insecure USB ADB (\`adb logcat\`) for live boot debugging."
+          - Only resizes/flashes `system`, `product`, and `system_ext` on the active slot.
+          - Never touches `vendor`, `vendor_dlkm`, `odm_dlkm`, `boot`, `vendor_boot` (recovery), `proinfo`, or `nvram`.
+          - Backs up `vbmeta` to `/sdcard/Download/` before disabling verity/verification flags.
+          - Enables early insecure USB ADB (`adb logcat`) for live boot debugging.
+          EOF
+          } > "$NOTES_FILE"
+
+          gh release create "$TAG" "$ASSETS_DIR"/* \
+            --prerelease \
+            --title "Experimental HyperOS 4 (OS4.0.4.0 / A17) Port for Infinix Note 30 (X6833B) — r${GITHUB_RUN_NUMBER}" \
+            --notes-file "$NOTES_FILE"

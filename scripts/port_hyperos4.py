@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from patch_libutils_epoll import patch_libutils
+from patch_surfaceflinger_hwc import patch_surfaceflinger
 
 
 def log(msg: str) -> None:
@@ -385,18 +386,30 @@ def patch_props(work_dir: Path, stats: dict) -> None:
         "ro.vndk.version": "31",
         "ro.product.vndk.version": "31",
         "ro.vendor.transsion.backlight_hal.optimization": "1",
-        # 120Hz SurfaceFlinger & HWUI pipeline tuning (matching rodin timings)
+        # 120Hz SurfaceFlinger & HWUI low-latency pipeline tuning (-20.6ms early / -18.6ms late phase)
         "debug.sf.hwc.min.duration": "2000000",
-        "debug.sf.late.sf.duration": "15600000",
+        "debug.sf.late.app.duration": "11100000",
+        "debug.sf.late.sf.duration": "7500000",
+        "debug.sf.early.app.duration": "11100000",
+        "debug.sf.early.sf.duration": "9500000",
+        "debug.sf.earlyGl.app.duration": "11100000",
+        "debug.sf.earlyGl.sf.duration": "11500000",
         "debug.sf.high_fps.early.app.duration": "11100000",
-        "debug.sf.high_fps.early.sf.duration": "13800000",
+        "debug.sf.high_fps.early.sf.duration": "9500000",
         "debug.sf.high_fps.earlyGl.app.duration": "11100000",
-        "debug.sf.high_fps.earlyGl.sf.duration": "13800000",
+        "debug.sf.high_fps.earlyGl.sf.duration": "11500000",
         "debug.sf.high_fps.late.app.duration": "11100000",
-        "debug.sf.high_fps.late.sf.duration": "13800000",
+        "debug.sf.high_fps.late.sf.duration": "7500000",
         "debug.sf.default_idle_timer_ms": "1100",
         "debug.sf.set_idle_timer_ms": "1100",
         "debug.hwui.initialize_gl_always": "1",
+        # Keep Helio G99 BIG Cortex-A76 cores (6-7) dedicated to UI during dex2oat/GetApps updates
+        "dalvik.vm.dex2oat-threads": "4",
+        "dalvik.vm.background-dex2oat-threads": "2",
+        "dalvik.vm.boot-dex2oat-threads": "4",
+        "dalvik.vm.dex2oat-cpu-set": "0,1,2,3,4,5",
+        "dalvik.vm.background-dex2oat-cpu-set": "0,1,2,3",
+        "persist.dalvik.vm.dex2oat-threads": "4",
         "ro.surface_flinger.supports_background_blur": "1",
         # 350 > Helio G99 LITTLE A55 capacity (348), ensuring SF composites 120Hz blur on BIG A76 cores
         "ro.surface_flinger.uclamp.min": "350",
@@ -582,6 +595,21 @@ def patch_libutils_for_kernel510(work_dir: Path, stats: dict) -> None:
 
     log(f"Patched libutils.so for Linux 5.10 epoll_pwait compatibility: {patched}")
     stats["libutils_patched"] = patched
+
+
+def patch_surfaceflinger_for_hwc23(work_dir: Path, stats: dict) -> None:
+    """Patch libsurfaceflinger.so so HidlComposer::getDisplayConnectionType returns Internal (0).
+
+    Eliminates 4-5x/frame UNSUPPORTED (8) ALOGE & HWC 2.3 error-path overhead on SurfaceFlinger's
+    real-time compositor thread.
+    """
+    sf_lib = work_dir / "system_ext" / "lib64" / "libsurfaceflinger.so"
+    if not sf_lib.exists():
+        raise FileNotFoundError(f"Expected libsurfaceflinger.so not found: {sf_lib}")
+    if not patch_surfaceflinger(sf_lib):
+        raise RuntimeError(f"Failed to patch HidlComposer::getDisplayConnectionType in {sf_lib}")
+    log("Patched system_ext/lib64/libsurfaceflinger.so for HWC 2.3 getDisplayConnectionType")
+    stats["surfaceflinger_patched"] = "system_ext/lib64/libsurfaceflinger.so"
 
 
 def install_x6833b_overlays(
@@ -806,6 +834,7 @@ def main() -> None:
     patch_kernel510_init_shims(args.work_dir, args.repo_dir, stats)
     patch_vintf_vndk31(args.work_dir, args.vndk31_apex, stats)
     patch_libutils_for_kernel510(args.work_dir, stats)
+    patch_surfaceflinger_for_hwc23(args.work_dir, stats)
     install_x6833b_overlays(args.work_dir, args.repo_dir, args.build_tools_dir, stats)
 
     mi_fs, mi_fc = load_mi_ext_metadata(args.work_dir)
