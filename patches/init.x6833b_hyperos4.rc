@@ -1,5 +1,5 @@
-# Early boot diagnostics & ADB helper for Experimental HyperOS 4 Port on Infinix Note 30 (X6833B)
-# Brings up USB ADB early and logs boot milestones to kmsg/pstore for R&D debugging.
+# Early boot hardware, performance, display pacing, and ADB init config for
+# HyperOS 4 China Port (rodin OS4.0.4.0) on Infinix Note 30 (X6833B / Helio G99 MT6789)
 
 on early-init
     write /dev/kmsg "HYPEROS4_X6833B: early-init reached"
@@ -8,10 +8,35 @@ on early-init
 
 on init
     write /dev/kmsg "HYPEROS4_X6833B: init reached"
+    # Keep SELinux-enforcing insecure USB ADB enabled for debugging
     setprop ro.adb.secure 0
     setprop ro.debuggable 1
     setprop ro.control_privapp_permissions log
     setprop persist.logd.size 4M
+
+    # Override X6833B vendor/build.prop legacy 60Hz SurfaceFlinger timings BEFORE surfaceflinger starts
+    # Eliminates 23ms HWC floor and 27.6ms SF stall, matching rodin 120Hz high-FPS pipeline
+    setprop debug.sf.hwc.min.duration 2000000
+    setprop debug.sf.late.sf.duration 15600000
+    setprop debug.sf.high_fps.early.app.duration 11100000
+    setprop debug.sf.high_fps.early.sf.duration 13800000
+    setprop debug.sf.high_fps.earlyGl.app.duration 11100000
+    setprop debug.sf.high_fps.earlyGl.sf.duration 13800000
+    setprop debug.sf.high_fps.late.app.duration 11100000
+    setprop debug.sf.high_fps.late.sf.duration 13800000
+    setprop debug.sf.default_idle_timer_ms 1100
+    setprop debug.sf.set_idle_timer_ms 1100
+    setprop debug.hwui.initialize_gl_always 1
+
+    # Match MT6789 Helio G99 CPU topology: cpu0-5=A55 LITTLE (cap 348), cpu6-7=A76 BIG (cap 1024)
+    setprop persist.sys.miui_animator_sched.bigcores 6-7
+    setprop persist.sys.miui_animator_sched.big_prime_cores 6-7
+
+    # Disable 24/7 background Perfetto SystemUI tracing & JDWP overhead while keeping ADB active
+    setprop persist.debug.perfetto.persistent_sysui_tracing_for_bugreport 0
+    setprop persist.traced.enable 0
+    setprop persist.debug.dalvik.vm.jdwp.enabled 0
+    setprop persist.sys.stability.enable_pss_leak_abort false
 
 on post-fs
     write /dev/kmsg "HYPEROS4_X6833B: post-fs reached"

@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -235,6 +236,97 @@ def apply_debloat(work_dir: Path, debloat_file: Path, stats: dict) -> None:
     stats["debloat_freed_mib"] = round(bytes_freed / 1048576, 1)
 
 
+CORE_CHINA_APPS = (
+    "MIUIGallery",
+    "MiMediaEditor",
+    "HyperGalleryPluginCn",
+    "MIUIBestPhotos",
+    "MIUIDeskClock",
+    "MIUICalendar",
+    "MIUIWeather",
+    "MIUICalculator",
+    "MIUINotes",
+    "MIUIScreenRecorder",
+    "MIUISoundRecorderTargetSdk30",
+    "DownloadProviderUi",
+    "MIUICompass",
+    "MiuiScanner",
+    "MIUICleanMaster",
+    "MIGalleryLockscreen",
+    "MIUIThemeStore",
+    "MIUISecurityManager",
+    "MIUIXiaoAiSpeechEngine",
+    "VoiceAssistProxy",
+)
+
+
+def promote_core_china_apps(work_dir: Path, stats: dict) -> None:
+    """Promote core HyperOS 4 China apps from product/data-app -> product/app.
+
+    Ensures Gallery, MediaEditor, Weather, Clock, Calendar, Notes, Calculator, Recorders,
+    Scanner, ThemeStore, XiaoAI engine, etc. install natively on every boot (both clean
+    and dirty flashes) without blank Home placeholders, while leaving remaining removable
+    China apps intact in product/data-app/.
+    """
+    data_app_dir = work_dir / "product" / "data-app"
+    prod_app_dir = work_dir / "product" / "app"
+    if not data_app_dir.exists():
+        log("WARN: product/data-app not found, skipping core China app promotion")
+        return
+    prod_app_dir.mkdir(parents=True, exist_ok=True)
+    promoted: list[str] = []
+    for app_name in CORE_CHINA_APPS:
+        src = data_app_dir / app_name
+        dst = prod_app_dir / app_name
+        if src.is_dir() and not dst.exists():
+            shutil.move(str(src), str(dst))
+            promoted.append(app_name)
+    log(f"Promoted {len(promoted)} core HyperOS 4 China apps to product/app/: {promoted}")
+    stats["core_china_apps_promoted"] = promoted
+
+
+def patch_device_features_xml(work_dir: Path, stats: dict) -> None:
+    """Generate /product/etc/device_features/Infinix-X6833B.xml from donor rodin.xml.
+
+    FeatureParser looks up /product/etc/device_features/${Build.DEVICE}.xml; without it,
+    all Xiaomi FeatureParser flags fail to load. Hardware-incompatible OLED/FOD/SoC flags
+    are adjusted for X6833B's 1080x2460 120/90/60Hz IPS LCD, side FP, and Helio G99 SoC.
+    """
+    feat_dir = work_dir / "product" / "etc" / "device_features"
+    src = feat_dir / "rodin.xml"
+    dst = feat_dir / "Infinix-X6833B.xml"
+    if not src.exists():
+        raise FileNotFoundError(f"Donor device_features XML not found: {src}")
+
+    txt = src.read_text(encoding="utf-8", errors="replace")
+    replacements = [
+        (r'(<bool\s+name="support_aod"\s*>)[^<]*(</bool>)', r"\g<1>false\g<2>"),
+        (r'(<integer\s+name="fod_solution"\s*>)[^<]*(</integer>)', r"\g<1>0\g<2>"),
+        (r'(<bool\s+name="support_hdr_hbm_brighten"\s*>)[^<]*(</bool>)', r"\g<1>false\g<2>"),
+        (r'(<bool\s+name="support_dolby_version_brighten"\s*>)[^<]*(</bool>)', r"\g<1>false\g<2>"),
+        (r'(<bool\s+name="support_manual_brightness_boost"\s*>)[^<]*(</bool>)', r"\g<1>false\g<2>"),
+        (r'(<integer\s+name="cpu_max_freq"\s*>)[^<]*(</integer>)', r"\g<1>220\g<2>"),
+        (r'(<integer\s+name="defaultFps"\s*>)[^<]*(</integer>)', r"\g<1>120\g<2>"),
+        (
+            r'(<integer-array\s+name="fpsList"\s*>)\s*<item>120</item>\s*<item>60</item>\s*(</integer-array>)',
+            r"\1\n        <item>120</item>\n        <item>90</item>\n        <item>60</item>\n    \2",
+        ),
+    ]
+    applied = 0
+    for pat, repl in replacements:
+        new_txt, n = re.subn(pat, repl, txt, count=1)
+        if n:
+            txt = new_txt
+            applied += n
+
+    # Validate generated XML strictly before saving
+    ET.fromstring(txt)
+    dst.write_text(txt, encoding="utf-8")
+    log(f"Generated {dst.relative_to(work_dir)} from rodin.xml ({applied} X6833B hardware adjustments)")
+    stats["device_features_xml"] = "product/etc/device_features/Infinix-X6833B.xml"
+    stats["device_features_adjustments"] = applied
+
+
 def patch_props(work_dir: Path, stats: dict) -> None:
     sys_prop = work_dir / "system" / "system" / "build.prop"
     prod_prop = work_dir / "product" / "etc" / "build.prop"
@@ -244,7 +336,6 @@ def patch_props(work_dir: Path, stats: dict) -> None:
     c_prod = comment_props(prod_prop, [
         r"ro\.miui\.cust_erofs",
         r"ro\.miui\.has_cust_partition",
-        r"ro\.miui\.preinstall_to_data",
         r"ro\.miui\.cust_img_path",
         r"ro\.miui\.product_to_cust",
         r"ro\.miui\.support\.system\.app\.uninstall\.v2",
@@ -260,14 +351,14 @@ def patch_props(work_dir: Path, stats: dict) -> None:
         r"ro\.miui\.has_cust_partition",
     ])
 
-    # Apply X6833B hardware + display + early ADB R&D debugging properties
+    # Apply X6833B hardware + 120Hz SurfaceFlinger + low-overhead ADB properties
     set_props(sys_prop, {
         "ro.product.system.brand": "Infinix",
         "ro.product.system.manufacturer": "INFINIX",
         "ro.product.system.device": "Infinix-X6833B",
         "ro.product.system.model": "Infinix NOTE 30",
         "ro.product.system.name": "X6833B-GL",
-        "ro.sf.lcd_density": "480",
+        "ro.sf.lcd_density": "440",
         "ro.treble.enabled": "true",
         "ro.adb.secure": "0",
         "ro.debuggable": "1",
@@ -278,6 +369,26 @@ def patch_props(work_dir: Path, stats: dict) -> None:
         "ro.vndk.version": "31",
         "ro.product.vndk.version": "31",
         "ro.vendor.transsion.backlight_hal.optimization": "1",
+        # 120Hz SurfaceFlinger & HWUI pipeline tuning (matching rodin timings)
+        "debug.sf.hwc.min.duration": "2000000",
+        "debug.sf.late.sf.duration": "15600000",
+        "debug.sf.high_fps.early.app.duration": "11100000",
+        "debug.sf.high_fps.early.sf.duration": "13800000",
+        "debug.sf.high_fps.earlyGl.app.duration": "11100000",
+        "debug.sf.high_fps.earlyGl.sf.duration": "13800000",
+        "debug.sf.high_fps.late.app.duration": "11100000",
+        "debug.sf.high_fps.late.sf.duration": "13800000",
+        "debug.sf.default_idle_timer_ms": "1100",
+        "debug.sf.set_idle_timer_ms": "1100",
+        "debug.hwui.initialize_gl_always": "1",
+        "ro.surface_flinger.supports_background_blur": "1",
+        "ro.surface_flinger.uclamp.min": "328",
+        "ro.surface_flinger.set_touch_timer_ms": "1100",
+        "ro.surface_flinger.game_default_frame_rate_override": "120",
+        # Disable 24/7 background Perfetto SystemUI tracing & JDWP overhead
+        "persist.debug.perfetto.persistent_sysui_tracing_for_bugreport": "0",
+        "persist.traced.enable": "0",
+        "persist.debug.dalvik.vm.jdwp.enabled": "0",
     })
     set_props(prod_prop, {
         "ro.product.product.brand": "Infinix",
@@ -285,12 +396,36 @@ def patch_props(work_dir: Path, stats: dict) -> None:
         "ro.product.product.device": "Infinix-X6833B",
         "ro.product.product.model": "Infinix NOTE 30",
         "ro.product.product.marketname": "Infinix NOTE 30",
-        "ro.sf.lcd_density": "480",
-        "persist.miui.density_v2": "480",
+        "ro.sf.lcd_density": "440",
+        "persist.miui.density_v2": "440",
         "ro.miui.notch": "1",
         "ro.mi.os.soc.vendor": "mtk",
         "ro.miui.has_cust_partition": "false",
-        "ro.miui.preinstall_to_data": "0",
+        "ro.miui.preinstall_to_data": "1",
+        # Required by MiuiHomeLauncherResOverlay.apk -> binds OverviewProxyService & Gesture Nav
+        "ro.miui.product.home": "com.miui.home",
+        # Authentic HyperOS 4 Visual Engine: Liquid Glass / Soft Glass / Blur v4 / Bionic Material
+        "persist.sys.advanced_visual_release": "6",
+        "persist.sys.bionic_material_supported": "true",
+        "persist.sys.background_blur_supported": "true",
+        "persist.sys.background_blur_status_default": "true",
+        "persist.sys.background_blur_setting": "1",
+        "persist.sys.background_blur_version": "4",
+        "persist.sys.interruption_anim": "true",
+        "persist.hyper.barfollow_anim": "true",
+        "persist.sys.computility.cpulevel": "6",
+        "persist.sys.computility.gpulevel": "6",
+        "persist.sys.computilityV2.cpulevel": "4",
+        "persist.sys.computilityV2.gpulevel": "4",
+        "persist.sys.computilityV2.devicelevel": "4",
+        "persist.sys.resolutiontuner.enable": "true",
+        # MT6789 Helio G99 BIG Cortex-A76 cores are cpu6-7 (not rodin's 4-7)
+        "persist.sys.miui_animator_sched.bigcores": "6-7",
+        "persist.sys.miui_animator_sched.big_prime_cores": "6-7",
+        "persist.sys.speedui_uclamp_min": "570",
+        "persist.sys.enable_rtmode_uclamp": "true",
+        "persist.sys.usap_pool_enabled": "true",
+        "persist.sys.stability.enable_pss_leak_abort": "false",
     })
     if sext_prop.exists():
         set_props(sext_prop, {
@@ -598,7 +733,9 @@ def main() -> None:
     merge_mi_ext(args.work_dir, stats)
     if not args.skip_debloat:
         apply_debloat(args.work_dir, args.repo_dir / "config" / "debloat.txt", stats)
+    promote_core_china_apps(args.work_dir, stats)
     patch_props(args.work_dir, stats)
+    patch_device_features_xml(args.work_dir, stats)
     patch_kernel510_init_shims(args.work_dir, args.repo_dir, stats)
     patch_vintf_vndk31(args.work_dir, args.vndk31_apex, stats)
     patch_libutils_for_kernel510(args.work_dir, stats)
