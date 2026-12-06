@@ -52,7 +52,7 @@ python -B scripts/check_performance.py --serial H894X6833B012345 --out out/perf-
 
 1. Flash a verified **Android 14 (`240703V808`) Custom Recovery**:
    - [OrangeFox R12.0 A14](https://github.com/Rimsovannara/ofox_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [TWRP A14](https://github.com/Rimsovannara/recovery_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [PBRP A14](https://github.com/Rimsovannara/pbrp_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [SHRP A14](https://github.com/Rimsovannara/shrp_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808)
-2. Reassemble split release parts (`cat HyperOS4-*.zip.* > HyperOS4.zip`) and verify `SHA256SUMS.txt`.
-3. Flash `HyperOS4.zip` in recovery.
+2. Download the single unsplit **`HyperOS4-OS4.0.4.0.XOJCNXM-X6833B-Experimental-Port-r8.zip`** directly from SourceForge *(or reassemble split GitHub Release parts with `cat HyperOS4-*.zip.* > HyperOS4.zip`)* and verify SHA-256.
+3. Flash the single `.zip` directly in recovery.
    - *Safety:* Only resizes/flashes `system`, `product`, and `system_ext` on your active slot; never touches `vendor`, `vendor_boot`, `boot`, `proinfo`, or `nvram`.
 4. **Wipe → Format Data → yes** (required for first install; dirty flash works when upgrading from `r4–r7`), then **Reboot → System**.
