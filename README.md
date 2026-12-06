@@ -5,7 +5,8 @@ Automated **GitHub Actions** ROM porting pipeline that builds an authentic, **He
 > **Live-Verified Booting & 120 Hz Smoothness on Infinix Note 30 (`X6833B`):** Boots cleanly to Home Screen (`sys.boot_completed=1`, zero tombstones, `sCallStackDebuggingEnabled=false`) on Android 14 (`240703V808`) / Android 12 vendor (`VNDK 31`, Linux `5.10.209`) with working **120/90/60 Hz display**, **12-bit LCD backlight & auto-brightness**, **Liquid Glass Soft/Frosted Glass Blur v4**, **Mali-G57 native Skia Vulkan HWUI**, **touch (`mtk-tpd`)**, **Wi-Fi**, **RIL/Modem**, **Bluetooth**, **Audio**, **Camera**, and **Side Fingerprint**.
 
 ## Latest Release
-- **HyperOS 4 China Helio G99 Champion Port (`experimental-r8`)**: [GitHub Releases](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases)
+- **1-Click Direct Download (Single Flashable ZIP — Recommended for All Users):** [HyperOS4-OS4.0.4.0.XOJCNXM-X6833B-Experimental-Port-r8.zip (SourceForge Global Mirrors)](https://sourceforge.net/projects/hyperos4-infinix-x6833b/files/HyperOS4-OS4.0.4.0.XOJCNXM-X6833B-Experimental-Port-r8.zip/download)
+- **GitHub Release & Notes (`experimental-r8`):** [GitHub Releases](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/tag/experimental-r8)
 
 ## Live-Verified 120 Hz Performance Benchmarks (`X6833B` Hardware)
 
