@@ -144,12 +144,10 @@ set_progress 1.00
 
 ui_print " "
 ui_print "================================================"
-ui_print "  Flash Complete! IMPORTANT NEXT STEPS:"
-ui_print "  1. Format Data (Wipe -> Format Data -> yes)"
-ui_print "  2. Reboot -> System"
-ui_print "  3. R&D Debug: connect USB PC & run:"
-ui_print "       adb logcat > boot.log"
-ui_print "     If bootloop: hold Power+VolUp to return to"
-ui_print "     recovery and inspect /sys/fs/pstore/"
+ui_print "  Flash Complete! Next Steps:"
+ui_print "  - First install: Wipe -> Format Data -> yes"
+ui_print "  - Upgrading from r4-r8: Dirty flash (no wipe)"
+ui_print "  - Root on boot (KernelSU-Next/Magisk) is kept"
+ui_print "  - Tap Reboot -> System"
 ui_print "================================================"
 exit 0

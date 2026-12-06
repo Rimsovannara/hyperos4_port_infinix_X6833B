@@ -5,8 +5,8 @@ Runs on Linux x86_64 (GitHub Actions runner) against extracted EROFS trees from
 rodin's official HyperOS 4 OTA payload (system, product, system_ext, mi_ext):
   1. Merges mi_ext into system/product/system_ext (X6833B super has no mi_ext partition).
   2. Applies debloat & rodin/mt6899 hardware-conflict pruning to fit X6833B's 10.17 GB super.
-  3. Patches build.props for X6833B (1080x2460, 480dpi, mt6789, no cust_erofs, no tango, early ADB).
-  4. Patches bpfloader.rc / netd.rc to prevent kernel 5.10.136 hard-reboot on newer BPF progs.
+  3. Patches build.props for X6833B (1080x2460, 460dpi, mt6789, Skia Vulkan HWUI, Kawase blur, early ADB).
+  4. Patches bpfloader/netbpfload/apexd/launch_boost init RCs for Linux 5.10 compatibility & disables iorapd.
   5. Registers VNDK 31 in system_ext VINTF manifest & installs early boot diagnostic RC.
   6. Syncs fs_config & file_contexts cleanly for mkfs.erofs repacking.
 """
@@ -344,8 +344,7 @@ def patch_props(work_dir: Path, stats: dict, *, performance_build: bool = False)
         r"ro\.display\.enable_pwm_switch",
         r"ro\.miui\.cust_dm_path",
         r"ro\.miui\.restrict_imei",
-        # CRITICAL Helio G99 fixes: donor rodin set sf.cpupolicy=1 (clamped SF to uclamp.max=262
-        # LITTLE A55 cores only!), disabled vendor zRAM, and enabled 5G/VoNR on a 4G SoC!
+        # Disable donor MT6899 / 5G / zRAM-disable props (sf.cpupolicy=0 is set explicitly below)
         r"vendor\.zram\.disable",
         r"ro\.vendor\.radio\.5g",
         r"persist\.vendor\.vonr_setting_support",
@@ -510,6 +509,7 @@ def patch_props(work_dir: Path, stats: dict, *, performance_build: bool = False)
         "persist.sys.turbosched.policy_list": "link,priority",
         "persist.sys.turbosched.csprotect.enable": "2",
         "persist.sys.stability.PrereadEnable": "false",
+        # Xiaomi's exact stock rodin spelling ("Commerical") disables MiSight debug logging
         "persist.sys.misight.testmode": "Commerical" if performance_build else "InnerUser",
         # Lean Helio G99 precache: keep core HyperOS UI hot, avoid precaching heavy CN social apps
         "persist.sys.precache.number": "2",
