@@ -4,12 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "GitHub Release tag to reassemble & publish as a single ZIP on SourceForge (e.g. experimental-r8)"
+        description: "GitHub Release tag to publish as a single ZIP on SourceForge"
         required: true
-        default: "experimental-r8"
         type: string
       sf_subfolder:
-        description: "Optional subfolder inside SourceForge project files (leave blank for project root)"
+        description: "Subfolder inside SourceForge project files"
+        required: false
+        default: ""
+        type: string
+      sf_project:
+        description: "Optional SourceForge project short name override (defaults to SF_PROJECT secret)"
         required: false
         default: ""
         type: string
@@ -28,7 +32,6 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
           sudo apt-get update -qq
           sudo apt-get install -y -qq rsync openssh-client
-          df -h
 
       - name: Download & reassemble verified single ZIP from GitHub Release
         env:
@@ -49,24 +52,23 @@ jobs:
             cat "${ZIP_NAME}".* > "$ZIP_NAME"
             rm -f "${ZIP_NAME}".*
           fi
-          echo "Verifying SHA-256 of reassembled single ZIP..."
           grep "  ${ZIP_NAME}$" SHA256SUMS.txt | sha256sum --check
-          ls -lh "$ZIP_NAME"
           echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
 
       - name: Upload single unsplit ZIP to SourceForge FRS via rsync
         env:
           SF_USERNAME: ${{ secrets.SF_USERNAME }}
-          SF_PROJECT: ${{ secrets.SF_PROJECT }}
+          SF_PROJECT_SECRET: ${{ secrets.SF_PROJECT }}
+          SF_PROJECT_INPUT: ${{ inputs.sf_project }}
           SF_SSH_KEY: ${{ secrets.SF_SSH_KEY }}
           SF_SUBFOLDER: ${{ inputs.sf_subfolder }}
         run: |
+          SF_PROJECT="${SF_PROJECT_INPUT:-$SF_PROJECT_SECRET}"
           if [ -z "$SF_USERNAME" ] || [ -z "$SF_PROJECT" ] || [ -z "$SF_SSH_KEY" ]; then
-            echo "::error::Missing SF_USERNAME, SF_PROJECT, or SF_SSH_KEY repository secrets!"
+            echo "::error::Missing SF_USERNAME, SF_PROJECT, or SF_SSH_KEY!"
             exit 1
           fi
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "$SF_SSH_KEY" | tr -d '\r' > ~/.ssh/sf_key
           chmod 600 ~/.ssh/sf_key
           ssh-keyscan -H frs.sourceforge.net >> ~/.ssh/known_hosts 2>/dev/null
@@ -82,8 +84,6 @@ jobs:
 
           cd /tmp/sf_stage
           grep "  ${ZIP_NAME}$" SHA256SUMS.txt > "${ZIP_NAME}.sha256"
-
-          echo "Uploading $ZIP_NAME to ${SF_USERNAME}@frs.sourceforge.net:${DEST_PATH} ..."
           rsync -avP --timeout=120 \
             -e "ssh -i ~/.ssh/sf_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30" \
             "$ZIP_NAME" "${ZIP_NAME}.sha256" \
@@ -93,22 +93,18 @@ jobs:
           echo "SF_URL=$SF_URL" >> "$GITHUB_ENV"
           echo "Published single ZIP -> $SF_URL"
 
-      - name: Prepend 1-click SourceForge single-ZIP link to GitHub Release notes
+      - name: Update 1-click SourceForge link in GitHub Release notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.release_tag }}
+          SF_PROJECT_INPUT: ${{ inputs.sf_project }}
         run: |
-          BODY=$(gh release view "$TAG" --repo "${{ github.repository }}" --json body --jq '.body')
-          if echo "$BODY" | grep -q "sourceforge.net/projects/"; then
-            echo "Release notes already include SourceForge link; skipping prepend."
+          if [ -n "$SF_PROJECT_INPUT" ]; then
+            echo "Mirrored to override project $SF_PROJECT_INPUT; keeping primary release notes intact."
             exit 0
           fi
-          {
-            echo "### 1-Click Direct Download (Single Flashable ZIP — Recommended for All Users)"
-            echo "- **Download Single ZIP (SourceForge Global Mirrors):** [${ZIP_NAME}](${SF_URL})"
-            echo "- Flash directly in **OrangeFox / TWRP / PBRP / SHRP** → **Wipe → Format Data** (first install) → **Reboot System**. *(No split-file merging needed!)*"
-            echo ""
-            printf '%s\n' "$BODY"
-          } > /tmp/new_notes.md
+          BODY=$(gh release view "$TAG" --repo "${{ github.repository }}" --json body --jq '.body')
+          export BODY
+          python3 -c 'import os,re,pathlib; body=os.environ["BODY"]; u=os.environ["SF_URL"]; pathlib.Path("/tmp/new_notes.md").write_text(re.sub(r"https://sourceforge\.net/projects/[^)\s]+/download", u, body), encoding="utf-8")'
           gh release edit "$TAG" --repo "${{ github.repository }}" --notes-file /tmp/new_notes.md
-          echo "Updated $TAG release notes with 1-click SourceForge link!"
+          echo "Updated $TAG release notes -> $SF_URL"
