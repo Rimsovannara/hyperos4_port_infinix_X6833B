@@ -296,6 +296,32 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      - name: Upload single unsplit ZIP to SourceForge FRS (if secrets configured)
+        if: ${{ inputs.publish_release != false }}
+        env:
+          SF_USERNAME: ${{ secrets.SF_USERNAME }}
+          SF_PROJECT: ${{ secrets.SF_PROJECT }}
+          SF_SSH_KEY: ${{ secrets.SF_SSH_KEY }}
+        run: |
+          if [ -z "$SF_USERNAME" ] || [ -z "$SF_PROJECT" ] || [ -z "$SF_SSH_KEY" ]; then
+            echo "SourceForge secrets not configured; skipping SourceForge single-ZIP upload."
+            exit 0
+          fi
+          sudo apt-get install -y -qq rsync openssh-client
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SF_SSH_KEY" > ~/.ssh/sf_key
+          chmod 600 ~/.ssh/sf_key
+          ssh-keyscan -H frs.sourceforge.net >> ~/.ssh/known_hosts 2>/dev/null
+          DEST_PATH="/home/frs/project/${SF_PROJECT}/"
+          cp "$OUT_DIR/SHA256SUMS.txt" "$OUT_DIR/${ZIP_NAME}.sha256"
+          echo "Uploading single unsplit $ZIP_NAME to ${SF_USERNAME}@frs.sourceforge.net:${DEST_PATH} ..."
+          rsync -avP --timeout=120 \
+            -e "ssh -i ~/.ssh/sf_key -o StrictHostKeyChecking=yes -o ServerAliveInterval=30" \
+            "$OUT_DIR/$ZIP_NAME" "$OUT_DIR/${ZIP_NAME}.sha256" \
+            "${SF_USERNAME}@frs.sourceforge.net:${DEST_PATH}"
+          echo "SF_URL=https://sourceforge.net/projects/${SF_PROJECT}/files/${ZIP_NAME}/download" >> "$GITHUB_ENV"
+
       - name: Publish to GitHub Releases (auto-split if >1.9 GiB)
         if: ${{ inputs.publish_release != false }}
         env:
@@ -313,7 +339,7 @@ jobs:
             echo "ZIP is $((SZ / 1048576)) MiB (>1.9 GiB GitHub Release asset cap); splitting into 1900M parts..."
             split -b 1900M -d -a 3 "$ZIP_PATH" "$ASSETS_DIR/${ZIP_NAME}."
             (cd "$ASSETS_DIR" && sha256sum "${ZIP_NAME}".* >> SHA256SUMS.txt)
-            NOTE="Reassemble parts before flashing: \`cat ${ZIP_NAME}.* > ${ZIP_NAME}\` (or download the single unsplit ZIP from Actions Artifacts)."
+            NOTE="Mirror fallback (GitHub 2 GiB cap): reassemble parts with \`cat ${ZIP_NAME}.* > ${ZIP_NAME}\`."
           else
             cp "$ZIP_PATH" "$ASSETS_DIR/"
             NOTE="Flash \`${ZIP_NAME}\` directly in OrangeFox, PBRP, SHRP, or TWRP."
@@ -321,6 +347,11 @@ jobs:
 
           NOTES_FILE="$OUT_DIR/release_notes.md"
           {
+            if [ -n "${SF_URL:-}" ]; then
+              printf '### 1-Click Direct Download (Single Flashable ZIP — Recommended for All Users)\n'
+              printf -- '- **Download Single ZIP (SourceForge Global Mirrors):** [%s](%s)\n' "$ZIP_NAME" "$SF_URL"
+              printf -- '- Flash directly in **OrangeFox / TWRP / PBRP / SHRP** → **Wipe → Format Data** (first install) → **Reboot System**. *(No split-file merging needed!)*\n\n'
+            fi
             cat <<'EOF'
           ## Experimental R&D Port: HyperOS 4 (rodin OS4.0.4.0.XOJCNXM / Android 17) -> Infinix Note 30 (X6833B)
 
