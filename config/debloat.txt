@@ -66,6 +66,11 @@ product/priv-app/UPTsmService
 product/priv-app/MIUISuperMarket
 product/priv-app/MiShare
 
+# Xiaomi FindDevice depends on Xiaomi TEE HAL (vendor.xiaomi.hardware.mtdservice@1.1::IMTService)
+# which does not exist on X6833B, causing Setup Wizard Terms & Conditions ANR loop + hwservicemanager spam.
+product/priv-app/MIUIFindDeviceCN
+product/priv-app/MIUIFindDevice*
+
 # rodin / mt6899 / UWB hardware overlays that conflict with X6833B (mt6789)
 product/overlay/*rodin*
 product/overlay/*Rodin*

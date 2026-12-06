@@ -3,6 +3,8 @@
 
 on early-init
     write /dev/kmsg "HYPEROS4_X6833B: early-init reached"
+    # Enable Transsion MediaTek Lights HAL 8-bit ARGB -> 12-bit (0..4095) LCD backlight scaling
+    setprop ro.vendor.transsion.backlight_hal.optimization 1
 
 on init
     write /dev/kmsg "HYPEROS4_X6833B: init reached"

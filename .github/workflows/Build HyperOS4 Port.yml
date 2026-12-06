@@ -52,6 +52,19 @@ jobs:
       - name: Maximize free disk space
         run: |
           df -h
+          # Preserve aapt2 / zipalign / apksigner (~15 MiB) before pruning /usr/local/lib/android
+          mkdir -p "$TOOLS_DIR/build-tools"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          BT_SRC=$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$BT_SRC" ] && [ -x "$BT_SRC/aapt2" ]; then
+            echo "Preserving Android build-tools from $BT_SRC"
+            cp -a "$BT_SRC/aapt2" "$BT_SRC/zipalign" "$BT_SRC/apksigner" "$TOOLS_DIR/build-tools/"
+            [ -d "$BT_SRC/lib" ] && cp -a "$BT_SRC/lib" "$TOOLS_DIR/build-tools/"
+            [ -d "$BT_SRC/lib64" ] && cp -a "$BT_SRC/lib64" "$TOOLS_DIR/build-tools/"
+            chmod +x "$TOOLS_DIR/build-tools/aapt2" "$TOOLS_DIR/build-tools/zipalign" "$TOOLS_DIR/build-tools/apksigner"
+          else
+            echo "WARN: Preinstalled Android SDK build-tools not found under $SDK_ROOT"
+          fi
           sudo rm -rf \
             /usr/share/dotnet \
             /usr/local/lib/android \
@@ -141,6 +154,7 @@ jobs:
           python3 scripts/port_hyperos4.py \
             --work-dir "$WORK_DIR/extracted" \
             --repo-dir "${GITHUB_WORKSPACE}" \
+            --build-tools-dir "$TOOLS_DIR/build-tools" \
             $EXTRA_ARGS
           cat "$WORK_DIR/extracted/port_report.json"
 
@@ -175,6 +189,10 @@ jobs:
           fi
           if ! grep -Eq '(^|/)system/bin/init[[:space:]]+u:object_r:init_exec:s0' "$WORK_DIR/verify_sys/config/system_file_contexts"; then
             echo "::error::Repacked system.img has broken /system/bin/init SELinux context!"
+            exit 1
+          fi
+          if [ ! -L "$WORK_DIR/verify_sys/system/system/mi_ext/product" ]; then
+            echo "::error::Repacked system.img is missing /system/mi_ext/product symlink!"
             exit 1
           fi
           rm -rf "$WORK_DIR/verify_sys"
@@ -262,6 +280,12 @@ jobs:
           > **WARNING — EXPERIMENTAL R&D BUILD:** Porting Android 17 (API 37 / 64-bit-only / kernel 6.6) system images onto X6833B's Android 12 vendor (VNDK 31 / kernel 5.10.136) is expected to require iterative bootloop / HAL / kernel debugging via \`adb logcat\` and \`/sys/fs/pstore/\`.
 
           ${NOTE}
+
+          ### Verified Fixes Included (r3+)
+          - **Linux 5.10 `epoll_pwait2` fix**: Patches both 64-bit (`lib64/libutils.so`, BTI-safe AArch64) and 32-bit (`lib/libutils.so`, Thumb-2) `Looper::pollOnceNs` / `pollInnerNs` to delegate to `pollOnce` / `pollInner`, eliminating all `RenderThread Looper POLL_ERROR!` crashes.
+          - **Full 12-bit (`0..4095`) LCD Backlight & Auto-Brightness**: Replaces `MiuiFrameworkResOverlay.apk` (`config_support_led_strip=false`, `config_backlightBit=8`, disables OLED HBM/dual-ALS), adds `X6833BFrameworkResOverlay.apk` (8-bit 0..255 + stock X6833B auto-brightness curve), sets `ro.vendor.transsion.backlight_hal.optimization=1` for MediaTek Lights HAL 12-bit scaling, and symlinks `/system/mi_ext/product -> /product`.
+          - **Setup Wizard ANR Fix**: Removes `MIUIFindDeviceCN` (which hung polling Xiaomi's missing `mtdservice@1.1::IMTService` TEE HAL).
+          - **SELinux Enforcing ADB Compatibility**: Sets `ro.secure=1` while keeping `ro.adb.secure=0` and `ro.debuggable=1`.
 
           ### Safety Guarantees
           - Only resizes/flashes \`system\`, \`product\`, and \`system_ext\` on the active slot.

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- X6833B backlight & display fixes (replaces rodin's 14-bit OLED + rear LED strip config) -->
+    <bool name="config_support_led_strip">false</bool>
+    <bool name="config_support_hbm">false</bool>
+    <bool name="config_brightness_useassistsensor">false</bool>
+    <bool name="config_brightness_curve_algo_available">false</bool>
+    <integer name="config_backlightBit">8</integer>
+
+    <!-- Preserved donor MiuiFrameworkResOverlay resources -->
+    <bool name="config_brightness_reset_policy">true</bool>
+    <bool name="config_brightness_usenonui">true</bool>
+    <bool name="config_celluar_shared_support">true</bool>
+    <bool name="config_connsys_thermal_ctrl_support">true</bool>
+    <bool name="config_displayFeatureCallbackSupported">true</bool>
+    <bool name="config_enableWifiPowerOptimize">true</bool>
+    <bool name="config_frontcamera_circle_black">false</bool>
+    <bool name="config_net_slm_supported">true</bool>
+    <bool name="config_opr_brt_control_available">false</bool>
+    <bool name="config_support_touch_cover_protection">true</bool>
+    <bool name="config_thermal_brt_control_available">false</bool>
+
+    <integer name="config_allow_fast_rate_time">3000</integer>
+    <integer name="def_screen_mode_type">2</integer>
+
+    <string-array name="china_ntp_servers">
+        <item>hshh.org</item>
+        <item>t1.hshh.org</item>
+        <item>cn.ntp.org.cn</item>
+    </string-array>
+    <integer-array name="config_touch_cover_protection_rect">
+        <item>0</item>
+        <item>0</item>
+        <item>1080</item>
+        <item>750</item>
+    </integer-array>
+</resources>

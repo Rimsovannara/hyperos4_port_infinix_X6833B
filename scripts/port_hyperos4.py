@@ -17,8 +17,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from patch_libutils_epoll import patch_libutils
 
 
 def log(msg: str) -> None:
@@ -155,7 +159,9 @@ def merge_mi_ext(work_dir: Path, stats: dict) -> None:
             write_lines(prod_prop, lines)
             log(f"  appended {len(extra)} props from mi_ext/etc/build.prop into product/etc/build.prop")
 
-    # Keep /mi_ext -> /system/mi_ext and /mi_product -> /system/mi_product symlinks
+    # Keep /mi_ext -> /system/mi_ext and /mi_product -> /system/mi_product symlinks,
+    # and expose /system/mi_ext/{product,system,system_ext} -> /{product,system,system_ext}
+    # so HyperOSCustFeatureResolve (/mi_ext/product/etc/cust_features) resolves cleanly.
     for mi_name in ("mi_ext", "mi_product"):
         sys_mi = work_dir / "system" / "system" / mi_name
         sys_mi.mkdir(parents=True, exist_ok=True)
@@ -166,6 +172,29 @@ def merge_mi_ext(work_dir: Path, stats: dict) -> None:
             else:
                 root_mi.unlink()
         os.symlink(f"/system/{mi_name}", root_mi)
+
+    mi_ext_dir = work_dir / "system" / "system" / "mi_ext"
+    for sub_name, target_path in (("product", "/product"), ("system", "/system"), ("system_ext", "/system_ext")):
+        link_p = mi_ext_dir / sub_name
+        if link_p.exists() or link_p.is_symlink():
+            if link_p.is_dir() and not link_p.is_symlink():
+                shutil.rmtree(link_p)
+            else:
+                link_p.unlink()
+        os.symlink(target_path, link_p)
+
+    # Belt-and-suspenders: mark Infinix unsupported for rodin's HyperLightsService rear LED strip
+    cust_dev_xml = work_dir / "product" / "etc" / "cust_features" / "device_features.xml"
+    if cust_dev_xml.exists():
+        xml_txt = cust_dev_xml.read_text(encoding="utf-8", errors="replace")
+        if "hyper_lights_unsupported_brand" not in xml_txt and "</cust_feature>" in xml_txt:
+            xml_txt = xml_txt.replace(
+                "</cust_feature>",
+                '        <string name="hyper_lights_unsupported_brand">Infinix</string>\n    </cust_feature>',
+                1,
+            )
+            cust_dev_xml.write_text(xml_txt, encoding="utf-8")
+            log("Added hyper_lights_unsupported_brand=Infinix to product/etc/cust_features/device_features.xml")
 
     # Also merge mi_product/product into product if non-empty (HyperOS 4 partition)
     mi_product_prod = work_dir / "mi_product" / "product"
@@ -242,12 +271,13 @@ def patch_props(work_dir: Path, stats: dict) -> None:
         "ro.treble.enabled": "true",
         "ro.adb.secure": "0",
         "ro.debuggable": "1",
-        "ro.secure": "0",
+        "ro.secure": "1",
         "persist.sys.usb.config": "mtp,adb",
         "ro.control_privapp_permissions": "log",
         "ro.hwui.use_vulkan": "false",
         "ro.vndk.version": "31",
         "ro.product.vndk.version": "31",
+        "ro.vendor.transsion.backlight_hal.optimization": "1",
     })
     set_props(prod_prop, {
         "ro.product.product.brand": "Infinix",
@@ -328,6 +358,64 @@ def patch_vintf_vndk31(work_dir: Path, vndk31_apex: Path | None, stats: dict) ->
         shutil.copy2(vndk31_apex, apex_dir / "com.android.vndk.v31.apex")
         log(f"Injected {vndk31_apex.name} into system_ext/apex/")
         stats["vndk31_apex_injected"] = True
+
+
+def patch_libutils_for_kernel510(work_dir: Path, stats: dict) -> None:
+    """Patch 64-bit and 32-bit libutils.so so Android 17 Looper avoids epoll_pwait2 (ENOSYS on 5.10)."""
+    patched: list[str] = []
+    lib64 = work_dir / "system" / "system" / "lib64" / "libutils.so"
+    lib32 = work_dir / "system" / "system" / "lib" / "libutils.so"
+
+    if not lib64.exists():
+        raise FileNotFoundError(f"Expected 64-bit libutils.so not found: {lib64}")
+    if not patch_libutils(lib64):
+        raise RuntimeError(f"Failed to patch 64-bit libutils.so (missing pollOnceNs?): {lib64}")
+    patched.append("system/lib64/libutils.so")
+
+    if lib32.exists():
+        if patch_libutils(lib32):
+            patched.append("system/lib/libutils.so")
+        else:
+            log(f"WARN: 32-bit {lib32} did not export pollOnceNs; skipped")
+
+    log(f"Patched libutils.so for Linux 5.10 epoll_pwait compatibility: {patched}")
+    stats["libutils_patched"] = patched
+
+
+def install_x6833b_overlays(
+    work_dir: Path, repo_dir: Path, build_tools_dir: Path | None, stats: dict
+) -> None:
+    """Compile and install X6833B static RRO overlays into product/overlay/."""
+    overlays_dir = repo_dir / "overlays"
+    framework_res = work_dir / "system" / "system" / "framework" / "framework-res.apk"
+    out_dir = work_dir / "product" / "overlay"
+    if not overlays_dir.exists():
+        log("WARN: overlays directory not found, skipping RRO build")
+        return
+    if not framework_res.exists():
+        raise FileNotFoundError(f"framework-res.apk not found for RRO compilation: {framework_res}")
+
+    cmd = [
+        sys.executable,
+        str(repo_dir / "scripts" / "build_overlays.py"),
+        "--overlays-dir", str(overlays_dir),
+        "--framework-res", str(framework_res),
+        "--out-dir", str(out_dir),
+    ]
+    if build_tools_dir:
+        cmd.extend(["--tools-dir", str(build_tools_dir)])
+    log(f"Building X6833B static RRO overlays -> {out_dir}")
+    subprocess.run(cmd, check=True)
+
+    installed = [
+        f"{sub.name}.apk"
+        for sub in sorted(overlays_dir.iterdir())
+        if sub.is_dir() and (out_dir / f"{sub.name}.apk").exists()
+    ]
+    if len(installed) < 2:
+        raise RuntimeError(f"Expected X6833B overlay APKs missing in {out_dir}: {installed}")
+    log(f"Installed X6833B overlays: {installed}")
+    stats["x6833b_overlays"] = installed
 
 
 def unescape_fc_path(pat: str) -> str:
@@ -502,6 +590,7 @@ def main() -> None:
     ap.add_argument("--work-dir", required=True, type=Path)
     ap.add_argument("--repo-dir", required=True, type=Path)
     ap.add_argument("--vndk31-apex", type=Path, default=None)
+    ap.add_argument("--build-tools-dir", type=Path, default=None)
     ap.add_argument("--skip-debloat", action="store_true")
     args = ap.parse_args()
 
@@ -512,6 +601,8 @@ def main() -> None:
     patch_props(args.work_dir, stats)
     patch_kernel510_init_shims(args.work_dir, args.repo_dir, stats)
     patch_vintf_vndk31(args.work_dir, args.vndk31_apex, stats)
+    patch_libutils_for_kernel510(args.work_dir, stats)
+    install_x6833b_overlays(args.work_dir, args.repo_dir, args.build_tools_dir, stats)
 
     mi_fs, mi_fc = load_mi_ext_metadata(args.work_dir)
     for part in ("system", "product", "system_ext"):
