@@ -1,6 +1,6 @@
 # HyperOS 4 China (Android 17) Port for Infinix Note 30 (`X6833B`)
 
-[![Latest Release](https://img.shields.io/github/v/release/Rimsovannara/hyperos4_port_infinix_X6833B?include_prereleases&label=Release&color=blue)](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/tag/experimental-r8)
+[![Latest Release](https://img.shields.io/github/v/release/Rimsovannara/hyperos4_port_infinix_X6833B?label=Latest&color=2ea44f)](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/latest)
 [![SourceForge Single ZIP](https://img.shields.io/badge/SourceForge-Single%20ZIP%20Download-FF6600?logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/hyperos4-infinix-x6833b/files/HyperOS4-OS4.0.4.0.XOJCNXM-X6833B-Experimental-Port-r8.zip/download)
 [![Device](https://img.shields.io/badge/Device-Infinix%20Note%2030%20(X6833B)-green)](#device--donor-specs)
 [![SoC](https://img.shields.io/badge/SoC-Helio%20G99%20(MT6789)-orange)](#helio-g99-mt6789-champion-optimizations-r8)
@@ -102,3 +102,21 @@ Run local unit tests and read-only device diagnostics:
 python -B -m unittest discover -s tests -v
 python -B scripts/check_performance.py --serial H894X6833B012345 --out out/perf-snapshot
 ```
+
+---
+
+## All Infinix Note 30 (`X6833B`) ROMs & Recoveries Hub
+
+Looking for another ROM for **Infinix Note 30 (`X6833B`)**? All single flashable ZIPs are hosted on [SourceForge (`infinix-x6833b-roms`)](https://sourceforge.net/projects/infinix-x6833b-roms/files/):
+
+| ROM | Android | Latest | Status on `X6833B` | Direct Download |
+| :--- | :---: | :---: | :--- | :--- |
+| [**OxygenOS 15 Global**](https://github.com/Rimsovannara/oxygenos15_port_infinix_X6833B) | 15 | `r9` | Live-verified (`124s` boot, full HW, fixed LCD & Power key) | [SourceForge Single ZIP](https://sourceforge.net/projects/infinix-x6833b-roms/files/OxygenOS-15/OxygenOS15-CPH2605_15.0.0.2000_EX01-X6833B-Port-r9.zip/download) |
+| [**HyperOS 4 China**](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B) | 17 | `r8` | Live-verified (locked `120 Hz`, Liquid Glass, full HW) | [SourceForge Single ZIP](https://sourceforge.net/projects/infinix-x6833b-roms/files/HyperOS4-China/HyperOS4-OS4.0.4.0.XOJCNXM-X6833B-Experimental-Port-r8.zip/download) |
+| [**HyperOS 3 Global**](https://github.com/Rimsovannara/hyperos3_global_port_infinix_X6833B) | 16 | `r3` | Live-verified (`141s` boot, Global GMS, full HW) | [SourceForge Single ZIP](https://sourceforge.net/projects/infinix-x6833b-roms/files/HyperOS3-Global/HyperOS3-Global-OS3.0.308.0.WNFMIXM-X6833B-Port-r3.zip/download) |
+| [**Evolution X 12.4 GAPPS**](https://github.com/Rimsovannara/aosp17_roms_infinix_X6833B) | 17 | `r3` | Live-verified (`77s` boot, full HW, `0` crashes) | [SourceForge Single ZIP](https://sourceforge.net/projects/infinix-x6833b-roms/files/AOSP-Android17/EvolutionX-12.4-GAPPS-A17-12.4-20261201-X6833B-r3.zip/download) |
+| [**crDroid 13.1 GAPPS**](https://github.com/Rimsovannara/aosp17_roms_infinix_X6833B) | 17 | `r3` | Live-verified (`56s` boot, full HW, `0` crashes) | [SourceForge Single ZIP](https://sourceforge.net/projects/infinix-x6833b-roms/files/AOSP-Android17/crDroid-13.1-GAPPS-A17-13.1-20261202-X6833B-r3.zip/download) |
+| [**Nothing OS 5.0 Global**](https://github.com/Rimsovannara/nothingos5_port_infinix_X6833B) | 17 | `r6` | Beta (`153s` boot, Wi-Fi/BT/Cam/FP OK; **no SIM RIL**) | [SourceForge Single ZIP](https://sourceforge.net/projects/infinix-x6833b-roms/files/NothingOS-5.0/NothingOS5-C5.0-261112-1938-X6833B-Port-r6.zip/download) |
+| [**Pyongyang 2407 Modernized**](https://github.com/Rimsovannara/pyongyang2407_port_infinix_X6833B) | 17 | `r2` | Live-verified (`51s` boot, crDroid 13.1 + 2407 media pack) | [SourceForge Single ZIP](https://sourceforge.net/projects/infinix-x6833b-roms/files/Pyongyang-2407/Pyongyang2407-Modernized-A17-X6833B-r2.zip/download) |
+
+**Compatible Android 14 Recoveries:** [OrangeFox R12.0 A14](https://github.com/Rimsovannara/ofox_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [TWRP A14](https://github.com/Rimsovannara/recovery_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [PBRP A14](https://github.com/Rimsovannara/pbrp_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [SHRP A14](https://github.com/Rimsovannara/shrp_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [Lineage Recovery A14](https://github.com/Rimsovannara/lineage_recovery_infinix_X6833B/releases/tag/v2.0-A14-240703V808)
