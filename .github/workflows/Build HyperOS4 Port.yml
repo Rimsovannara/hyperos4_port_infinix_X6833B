@@ -300,6 +300,7 @@ jobs:
 
       - name: Upload single unsplit ZIP to SourceForge FRS (HyperOS4-China)
         if: ${{ inputs.publish_release != false }}
+        continue-on-error: true
         env:
           SF_USERNAME: ${{ secrets.SF_USERNAME }}
           SF_PROJECT: infinix-x6833b-roms
