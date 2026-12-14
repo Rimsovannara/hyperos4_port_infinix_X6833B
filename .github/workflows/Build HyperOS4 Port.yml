@@ -310,20 +310,34 @@ jobs:
             echo "SourceForge secrets not configured; skipping SourceForge single-ZIP upload."
             exit 0
           fi
-          sudo apt-get install -y -qq rsync openssh-client
+          if ! command -v rsync >/dev/null 2>&1 || ! command -v ssh >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y rsync openssh-client
+          fi
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$SF_SSH_KEY" | tr -d '\r' > ~/.ssh/sf_key
           chmod 600 ~/.ssh/sf_key
-          ssh-keyscan -H frs.sourceforge.net >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -T 15 -H frs.sourceforge.net >> ~/.ssh/known_hosts || true
           mkdir -p "$OUT_DIR/sf_stage/${SF_SUBDIR}"
-          cp "$OUT_DIR/$ZIP_NAME" "$OUT_DIR/sf_stage/${SF_SUBDIR}/"
+          ln -f "$OUT_DIR/$ZIP_NAME" "$OUT_DIR/sf_stage/${SF_SUBDIR}/"
           cp "$OUT_DIR/SHA256SUMS.txt" "$OUT_DIR/sf_stage/${SF_SUBDIR}/${ZIP_NAME}.sha256"
-          echo "Uploading single unsplit $ZIP_NAME to ${SF_USERNAME}@frs.sourceforge.net:/home/frs/project/${SF_PROJECT}/${SF_SUBDIR}/ ..."
-          rsync -avP --delete --timeout=120 \
-            -e "ssh -i ~/.ssh/sf_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30" \
-            "$OUT_DIR/sf_stage/${SF_SUBDIR}" \
-            "${SF_USERNAME}@frs.sourceforge.net:/home/frs/project/${SF_PROJECT}/"
+          OK=0
+          for attempt in 1 2 3 4; do
+            echo "SourceForge upload attempt ${attempt}/4 -> ${SF_SUBDIR}/${ZIP_NAME}..."
+            if rsync -avP --delete --timeout=180 \
+              -e "ssh -i ~/.ssh/sf_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30" \
+              "$OUT_DIR/sf_stage/${SF_SUBDIR}" \
+              "${SF_USERNAME}@frs.sourceforge.net:/home/frs/project/${SF_PROJECT}/"; then
+              OK=1
+              break
+            fi
+            echo "Attempt ${attempt} failed; retrying in 20s..."
+            sleep 20
+          done
+          if [ "$OK" -ne 1 ]; then
+            echo "::error::SourceForge upload failed after 4 attempts!"
+            exit 1
+          fi
           echo "SF_URL=https://sourceforge.net/projects/${SF_PROJECT}/files/${SF_SUBDIR}/${ZIP_NAME}/download" >> "$GITHUB_ENV"
 
       - name: Publish to GitHub Releases (auto-split if >1.9 GiB)
