@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       donor_url:
-        description: "Donor HyperOS 4 OTA ZIP URL (defaults to rodin OS4.0.4.0.XOJCNXM)"
+        description: "Donor HyperOS 4 China OTA ZIP URL (defaults to rodin OS4.0.5.0.XOJCNXM)"
         required: false
-        default: "https://cdnorg.d.miui.com/OS4.0.4.0.XOJCNXM/rodin-ota_full-OS4.0.4.0.XOJCNXM-user-17.0-4f53a233f4.zip"
+        default: "https://cdnorg.d.miui.com/OS4.0.5.0.XOJCNXM/rodin-ota_full-OS4.0.5.0.XOJCNXM-user-17.0-ca8be63449.zip"
         type: string
       skip_debloat:
         description: "Skip China/rodin debloat (may exceed 10.17 GB super)"
@@ -42,7 +42,7 @@ permissions:
 
 jobs:
   port:
-    name: Port HyperOS 4 (rodin OS4.0.4.0) -> Infinix Note 30 (X6833B)
+    name: Port HyperOS 4 China (rodin OS4.0.5.0) -> Infinix Note 30 (X6833B)
     runs-on: ubuntu-22.04
 
     env:
@@ -105,7 +105,7 @@ jobs:
           chmod +x "$TOOLS_DIR/extract.erofs" "$TOOLS_DIR/mkfs.erofs"
           ls -lh "$TOOLS_DIR"
 
-      - name: Download donor HyperOS 4 OTA ZIP (rodin OS4.0.4.0.XOJCNXM)
+      - name: Download donor HyperOS 4 OTA ZIP (rodin OS4.0.5.0.XOJCNXM)
         run: |
           source config/x6833b.env
           URL="${{ inputs.donor_url || '' }}"
@@ -258,6 +258,8 @@ jobs:
           fi
 
           cat > "$WORK_DIR/repacked/partitions.env" <<EOF
+          ROM_TITLE="HyperOS 4 China (${DONOR_VERSION} / A17) Port"
+          DONOR_LABEL="Redmi rodin (${DONOR_VERSION})"
           SYSTEM_SIZE=${SYSTEM_SIZE}
           PRODUCT_SIZE=${PRODUCT_SIZE}
           SYSTEM_EXT_SIZE=${SYSTEM_EXT_SIZE}
@@ -296,14 +298,15 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Upload single unsplit ZIP to SourceForge FRS (if secrets configured)
+      - name: Upload single unsplit ZIP to SourceForge FRS (HyperOS4-China)
         if: ${{ inputs.publish_release != false }}
         env:
           SF_USERNAME: ${{ secrets.SF_USERNAME }}
-          SF_PROJECT: ${{ secrets.SF_PROJECT }}
+          SF_PROJECT: infinix-x6833b-roms
           SF_SSH_KEY: ${{ secrets.SF_SSH_KEY }}
         run: |
-          if [ -z "$SF_USERNAME" ] || [ -z "$SF_PROJECT" ] || [ -z "$SF_SSH_KEY" ]; then
+          source config/x6833b.env
+          if [ -z "$SF_USERNAME" ] || [ -z "$SF_SSH_KEY" ]; then
             echo "SourceForge secrets not configured; skipping SourceForge single-ZIP upload."
             exit 0
           fi
@@ -313,14 +316,15 @@ jobs:
           printf '%s\n' "$SF_SSH_KEY" | tr -d '\r' > ~/.ssh/sf_key
           chmod 600 ~/.ssh/sf_key
           ssh-keyscan -H frs.sourceforge.net >> ~/.ssh/known_hosts 2>/dev/null
-          DEST_PATH="/home/frs/project/${SF_PROJECT}/"
-          cp "$OUT_DIR/SHA256SUMS.txt" "$OUT_DIR/${ZIP_NAME}.sha256"
-          echo "Uploading single unsplit $ZIP_NAME to ${SF_USERNAME}@frs.sourceforge.net:${DEST_PATH} ..."
-          rsync -avP --timeout=120 \
+          mkdir -p "$OUT_DIR/sf_stage/${SF_SUBDIR}"
+          cp "$OUT_DIR/$ZIP_NAME" "$OUT_DIR/sf_stage/${SF_SUBDIR}/"
+          cp "$OUT_DIR/SHA256SUMS.txt" "$OUT_DIR/sf_stage/${SF_SUBDIR}/${ZIP_NAME}.sha256"
+          echo "Uploading single unsplit $ZIP_NAME to ${SF_USERNAME}@frs.sourceforge.net:/home/frs/project/${SF_PROJECT}/${SF_SUBDIR}/ ..."
+          rsync -avP --delete --timeout=120 \
             -e "ssh -i ~/.ssh/sf_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30" \
-            "$OUT_DIR/$ZIP_NAME" "$OUT_DIR/${ZIP_NAME}.sha256" \
-            "${SF_USERNAME}@frs.sourceforge.net:${DEST_PATH}"
-          echo "SF_URL=https://sourceforge.net/projects/${SF_PROJECT}/files/${ZIP_NAME}/download" >> "$GITHUB_ENV"
+            "$OUT_DIR/sf_stage/${SF_SUBDIR}" \
+            "${SF_USERNAME}@frs.sourceforge.net:/home/frs/project/${SF_PROJECT}/"
+          echo "SF_URL=https://sourceforge.net/projects/${SF_PROJECT}/files/${SF_SUBDIR}/${ZIP_NAME}/download" >> "$GITHUB_ENV"
 
       - name: Publish to GitHub Releases (auto-split if >1.9 GiB)
         if: ${{ inputs.publish_release != false }}
@@ -353,7 +357,7 @@ jobs:
               printf -- '- Flash directly in **OrangeFox / TWRP / PBRP / SHRP** → **Wipe → Format Data** (first install) → **Reboot System**. *(No split-file merging needed!)*\n\n'
             fi
             cat <<'EOF'
-          ## HyperOS 4 China (rodin OS4.0.4.0.XOJCNXM / Android 17) Port for Infinix Note 30 (X6833B)
+          ## HyperOS 4 China (rodin OS4.0.5.0.XOJCNXM / Android 17) Port for Infinix Note 30 (X6833B)
 
           > **Live-Verified on Infinix Note 30 (`X6833B`):** Boots cleanly and benchmarked at 120 Hz on Android 14 (`240703V808`) / Android 12 vendor (`VNDK 31`, Linux `5.10.209`). Does **not** include root (preserves any existing KernelSU-Next / Magisk installation on `boot`). Always back up your data before flashing.
 
@@ -387,6 +391,11 @@ jobs:
           } > "$NOTES_FILE"
 
           gh release create "$TAG" "$ASSETS_DIR"/* \
-            --prerelease \
-            --title "Experimental HyperOS 4 (OS4.0.4.0 / A17) Port for Infinix Note 30 (X6833B) — r${GITHUB_RUN_NUMBER}" \
+            --title "HyperOS 4 China (OS4.0.5.0 / Android 17) for Infinix Note 30 (X6833B) — r${GITHUB_RUN_NUMBER}" \
             --notes-file "$NOTES_FILE"
+
+          # Keep only the latest China release (never delete Global releases)
+          for old_tag in $(gh release list --limit 50 --json tagName --jq '.[].tagName' | grep '^experimental-r' | grep -vx "$TAG" || true); do
+            echo "Deleting superseded China release: $old_tag"
+            gh release delete "$old_tag" --yes --cleanup-tag || true
+          done

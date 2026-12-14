@@ -27,10 +27,19 @@ abort() {
     exit 1
 }
 
+TMPDIR="/tmp/hyperos4_port"
+rm -rf "$TMPDIR"
+mkdir -p "$TMPDIR"
+unzip -o "$ZIPFILE" "images/partitions.env" -d "$TMPDIR" >/dev/null 2>&1 || abort "Missing images/partitions.env in ZIP!"
+. "$TMPDIR/images/partitions.env"
+
+ROM_TITLE="${ROM_TITLE:-HyperOS 4 (Android 17) Port}"
+DONOR_LABEL="${DONOR_LABEL:-HyperOS 4 (Android 17)}"
+
 ui_print "================================================"
-ui_print "  HyperOS 4 (OS4.0.4.0 / A17) Experimental Port"
+ui_print "  ${ROM_TITLE}"
 ui_print "  Target : Infinix Note 30 (X6833B / mt6789)"
-ui_print "  Donor  : Redmi rodin (OS4.0.4.0.XOJCNXM)"
+ui_print "  Donor  : ${DONOR_LABEL}"
 ui_print "================================================"
 set_progress 0.05
 
@@ -61,13 +70,7 @@ GUNZIP_BIN="$(command -v gunzip || command -v pigz || command -v gzip || true)"
 [ -n "$GUNZIP_BIN" ] || abort "gunzip/gzip binary not found in recovery!"
 ui_print "- Tools: lptools=$LPTOOLS, gunzip=$GUNZIP_BIN"
 
-# 4. Extract partition size manifest from ZIP
-TMPDIR="/tmp/hyperos4_port"
-rm -rf "$TMPDIR"
-mkdir -p "$TMPDIR"
-unzip -o "$ZIPFILE" "images/partitions.env" -d "$TMPDIR" >/dev/null 2>&1 || abort "Missing images/partitions.env in ZIP!"
-. "$TMPDIR/images/partitions.env"
-
+# 4. Print partition size manifest from ZIP
 ui_print "- Port image sizes (uncompressed EROFS):"
 ui_print "    system     : $((SYSTEM_SIZE / 1048576)) MiB (${SYSTEM_SIZE} B)"
 ui_print "    product    : $((PRODUCT_SIZE / 1048576)) MiB (${PRODUCT_SIZE} B)"

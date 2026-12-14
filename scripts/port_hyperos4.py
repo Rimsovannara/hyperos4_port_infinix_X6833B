@@ -381,6 +381,9 @@ def patch_props(work_dir: Path, stats: dict, *, performance_build: bool = False)
         "ro.secure": "1",
         "persist.sys.usb.config": "mtp,adb",
         "ro.control_privapp_permissions": "log",
+        # NXP HIDL 1.2 NFC compatibility on Android 16/17 NfcNci (prevents NCI_ANDROID_GET_CAPS timeout SIGABRT)
+        "ro.nfc.get_caps_supported": "false",
+        "ro.nfc.observe_mode_supported": "false",
         # Mali-G57 MC2 native Skia Vulkan HWUI (matches real rodin; cuts Settings GPU 9ms -> 2ms, CC p99 81ms -> 32ms)
         "ro.hwui.use_vulkan": "true",
         "debug.hwui.renderer": "skiavk",
@@ -572,7 +575,7 @@ def patch_props(work_dir: Path, stats: dict, *, performance_build: bool = False)
     perf_updates = {
         key: value for key, value in sys_updates.items()
         if key.startswith((
-            "ro.surface_flinger.", "ro.lmk.", "ro.hwui.",
+            "ro.surface_flinger.", "ro.lmk.", "ro.hwui.", "ro.nfc.",
             "debug.sf.", "vendor.debug.sf.", "debug.hwui.",
             "debug.renderengine.", "dalvik.vm.",
         ))
@@ -865,8 +868,23 @@ def install_x6833b_overlays(
     stats["x6833b_overlays"] = installed
 
 
+_ERE_SPECIAL = re.compile(r"([.\\+*?\[\]^$(){}|])")
+
+
+def escape_fc_path(path: str) -> str:
+    return _ERE_SPECIAL.sub(r"\\\1", path)
+
+
 def unescape_fc_path(pat: str) -> str:
     return re.sub(r"\\(.)", r"\1", pat)
+
+
+def is_valid_selinux_ctx(ctx: str) -> bool:
+    c = ctx.strip()
+    if not c or any(ch.isspace() for ch in c) or not c.startswith("u:object_r:"):
+        return False
+    low = c.lower()
+    return not ("unlabeled" in low or "<<none>>" in low or "mi_ext" in low)
 
 
 def load_mi_ext_metadata(work_dir: Path) -> tuple[dict[str, str], dict[str, str]]:
@@ -998,11 +1016,12 @@ def sync_erofs_configs(work_dir: Path, part: str, mi_fs: dict[str, str], mi_fc: 
 
         fc_raw = best_fc_fn(rel)
         if fc_raw not in fc_unescaped:
-            fc_pat = "/" + re.escape(fc_raw.lstrip("/"))
+            fc_pat = "/" + escape_fc_path(fc_raw.lstrip("/"))
             if fc_pat not in fc_exact:
                 mi_rel = f"product/{rel}" if part == "product" else (rel if part == "system" else f"system_ext/{rel}")
-                if mi_rel in mi_fc:
-                    ctx = mi_fc[mi_rel]
+                cand_ctx = mi_fc.get(mi_rel, "")
+                if is_valid_selinux_ctx(cand_ctx):
+                    ctx = cand_ctx
                 elif part == "system" and "/" not in rel:
                     ctx = "u:object_r:rootfs:s0"
                 elif "/lib/" in f"/{rel}" or "/lib64/" in f"/{rel}":
@@ -1043,7 +1062,7 @@ def main() -> None:
                     help="Use ro.debuggable=0 to avoid Xiaomi automatic transition stack tracing; limits debug features")
     args = ap.parse_args()
 
-    stats: dict = {"target": "Infinix-X6833B", "donor": "rodin-OS4.0.4.0.XOJCNXM"}
+    stats: dict = {"target": "Infinix-X6833B", "donor": "rodin-OS4.0.5.0.XOJCNXM"}
     merge_mi_ext(args.work_dir, stats)
     if not args.skip_debloat:
         apply_debloat(args.work_dir, args.repo_dir / "config" / "debloat.txt", stats)

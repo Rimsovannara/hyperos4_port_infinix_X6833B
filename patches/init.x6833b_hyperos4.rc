@@ -1,5 +1,5 @@
 # Early boot hardware, Helio G99 (MT6789) performance, 120Hz display pacing, and ADB init config
-# for Authentic HyperOS 4 China Port (rodin OS4.0.4.0) on Infinix Note 30 (X6833B)
+# for HyperOS 4 Global & China Ports (Android 17) on Infinix Note 30 (X6833B)
 
 on early-init
     write /dev/kmsg "HYPEROS4_X6833B: early-init reached"

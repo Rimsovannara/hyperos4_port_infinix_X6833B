@@ -1,0 +1,62 @@
+# Helio G99 (MT6789) HyperOS 4 Global Port Debloat List
+# Paths are relative to each extracted partition root (product/, system/system/, system_ext/).
+#
+# PRESERVES the full Global HyperOS 4 experience:
+#   - Full Google Play Services (GMS), Play Store, Gboard, Google Dialer/Messages/Contacts/Photos
+#   - All global languages (Khmer, English, etc.), Global Setup Wizard, Global Themes
+#   - All Xiaomi HyperOS 4 core apps (Gallery, Weather, Clock, Notes, Calculator, Recorder,
+#     SecurityCenter, FileManager, Compass, Scanner, Music, Video, Control Center, Lockscreen)
+#
+# REMOVES ONLY:
+#   1. Xiaomi TEE HAL conflicts (FindDevice causes Setup Wizard ANR without Xiaomi TEE HAL)
+#   2. Donor emerald-specific hardware overlays & missing hardware (IR blaster, UWB)
+#   3. Ad/telemetry daemons (MSA, AnalyticsCore, MiuiDaemon) & preloaded third-party sponsor apps
+
+# 1. Xiaomi FindDevice requires Xiaomi TEE HAL (missing on X6833B)
+product/priv-app/MIUIFindDevice*
+product/priv-app/FindDevice*
+system_ext/priv-app/FindDevice*
+
+# 2. Donor emerald / UWB / IR hardware overlays and services
+product/overlay/*emerald*
+product/overlay/*Emerald*
+product/overlay/*Uwb*
+product/overlay/*uwb*
+system/system/app/*Uwb*
+system_ext/app/*Uwb*
+system_ext/priv-app/*Uwb*
+product/data-app/XMRemoteController*
+product/app/XMRemoteController*
+product/app/MiuiIR*
+
+# 3. Xiaomi ad & telemetry daemons (saves Helio G99 RAM & background CPU)
+product/app/MSA
+product/app/MSA-Global
+product/priv-app/MSA*
+product/app/AnalyticsCore
+product/priv-app/AnalyticsCore
+product/app/MiuiDaemon
+product/priv-app/MiuiDaemon
+
+# 4. Preloaded third-party sponsor/partner apps (freely installable from Play Store)
+product/app/Facebook*
+product/priv-app/Facebook*
+product/data-app/Facebook*
+product/data-app/TikTok*
+product/data-app/Amazon*
+product/data-app/AliExpress*
+product/data-app/Booking*
+product/data-app/LinkedIn*
+product/data-app/Netflix*
+product/data-app/Spotify*
+product/data-app/WPS*
+product/data-app/Agoda*
+product/data-app/BubbleShooter*
+product/data-app/BlockPuzzle*
+product/data-app/CrazyJuicer*
+product/data-app/DustSettle*
+product/data-app/JewelsBlast*
+product/data-app/TileFun*
+product/data-app/OneFootball*
+product/data-app/Opera*
+product/app/PartnerBookmarksProvider
