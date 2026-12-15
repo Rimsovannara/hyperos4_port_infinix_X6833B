@@ -12,10 +12,10 @@ Live-verified, **Helio G99 (`MT6789`) tuned HyperOS 4 (Android 17)** ports for *
 
 ## Choose Your Build
 
-| Edition | Version | Donor | Languages & GMS | Download |
-| :--- | :--- | :--- | :--- | :---: |
-| **HyperOS 4 Global** *(Recommended)* | `OS4.0.1.0.XFOMIXM` (`global-r3`) | `emerald_r_global` (Exact **MT6789** Helio G99 twin) | Full Global multi-language + Google Play Store & GMS built in | [**Download `global-r3`**](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/tag/global-r3) |
-| **HyperOS 4 China** | `OS4.0.5.0.XOJCNXM` (`experimental-r11`) | `rodin` (Redmi Turbo 4) | English / Chinese (enable Google Basic Services for Play Store) | [**Download `experimental-r11`**](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/tag/experimental-r11) |
+| Edition | Download |
+| :--- | :---: |
+| **HyperOS 4 Global** *(Recommended)*<br>`OS4.0.1.0.XFOMIXM` (`global-r3`) · Exact **MT6789** donor (`emerald_r_global`) · Multi-language + Google Play & GMS | [**`global-r3`**](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/tag/global-r3) |
+| **HyperOS 4 China**<br>`OS4.0.5.0.XOJCNXM` (`experimental-r11`) · `rodin` donor · EN/CN (Google Basic Services supported) | [**`r11`**](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/tag/experimental-r11) |
 
 > **Dual-Boot Option:** Want to keep your current ROM and run HyperOS 4 Global alongside it? Flash [**X6833B MultiBoot Manager**](https://github.com/Rimsovannara/x6833b_multiboot/releases/latest) (live-verified with AxionOS 2.9 A16 + HyperOS 4 Global A17!).
 
