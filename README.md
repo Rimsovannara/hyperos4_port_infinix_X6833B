@@ -4,7 +4,6 @@
 
 [![HyperOS 4 Global](https://img.shields.io/badge/Download-HyperOS%204%20Global%20(A17)-2ea44f?style=for-the-badge&logo=github)](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/tag/global-r3)
 [![HyperOS 4 China](https://img.shields.io/badge/Download-HyperOS%204%20China%20(A17)-1f6feb?style=for-the-badge&logo=github)](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/tag/experimental-r11)
-[![X6833B MultiBoot](https://img.shields.io/badge/Dual--Boot-X6833B%20MultiBoot-8957e5?style=for-the-badge)](https://github.com/Rimsovannara/x6833b_multiboot/releases/latest)
 
 Live-verified, **Helio G99 (`MT6789`) tuned HyperOS 4 (Android 17)** ports for **Infinix Note 30 (`X6833B`)** — available in both **Global (`emerald_r_global`, exact MT6789 twin with full Google Play Services)** and **China (`rodin`)**, with locked 120 Hz scrolling, Liquid Glass Blur v4, Mali-G57 Skia Vulkan HWUI, and full core hardware support.
 
@@ -14,16 +13,14 @@ Live-verified, **Helio G99 (`MT6789`) tuned HyperOS 4 (Android 17)** ports for *
 
 | Edition | Download |
 | :--- | :---: |
-| **HyperOS 4 Global** *(Recommended)*<br>`OS4.0.1.0.XFOMIXM` (`global-r3`) · Exact **MT6789** donor (`emerald_r_global`) · Multi-language + Google Play & GMS | [**`global-r3`**](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/tag/global-r3) |
-| **HyperOS 4 China**<br>`OS4.0.5.0.XOJCNXM` (`experimental-r11`) · `rodin` donor · EN/CN (Google Basic Services supported) | [**`r11`**](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/tag/experimental-r11) |
-
-> **Dual-Boot Option:** Want to keep your current ROM and run HyperOS 4 Global alongside it? Flash [**X6833B MultiBoot Manager**](https://github.com/Rimsovannara/x6833b_multiboot/releases/latest) (live-verified with AxionOS 2.9 A16 + HyperOS 4 Global A17!).
+| **HyperOS 4 Global** *(Recommended)*<br>`OS4.0.1.0.XFOMIXM` (`global-r3`) · **MT6789** donor (`emerald_r_global`) · GMS + Play Store | [**`global-r3`**](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/tag/global-r3) |
+| **HyperOS 4 China**<br>`OS4.0.5.0.XOJCNXM` (`experimental-r11`) · `rodin` donor · EN/CN | [**`r11`**](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases/tag/experimental-r11) |
 
 ---
 
 ## 4-Step Install Guide
 
-**Requirements:** Unlocked bootloader, stock **Android 14 (`240703V808`)** base, and a custom recovery ([OrangeFox](https://github.com/Rimsovannara/ofox_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [TWRP](https://github.com/Rimsovannara/recovery_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [PBRP](https://github.com/Rimsovannara/pbrp_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [SHRP](https://github.com/Rimsovannara/shrp_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [Lineage](https://github.com/Rimsovannara/lineage_recovery_infinix_X6833B/releases/tag/v2.0-A14-240703V808)). Back up your data first.
+**Requirements:** Unlocked bootloader, stock **Android 14 (`240703V808`)** base, and a custom recovery (OrangeFox / TWRP / PBRP / SHRP / Lineage). Back up your data first.
 
 1. **Download** your chosen release above (if split into `.part01/.part02/.part03`, follow the 1-line merge command on the release page).
 2. **Boot into Recovery** and **Install / Flash** the ZIP directly.
@@ -58,12 +55,10 @@ Live-verified, **Helio G99 (`MT6789`) tuned HyperOS 4 (Android 17)** ports for *
 - **Core Linux `5.10` Fixes:** Disabled `iorapd` crash loop, HWC 2.3 `libsurfaceflinger.so` patch, 64/32-bit `libutils.so` `epoll_pwait2` patch, `460 DPI` (`375.6 dp`), `mi_ext` SELinux hardening, and `--performance-build` (`sCallStackDebuggingEnabled=false`).
 
 ### Target vs Donor Hardware
-| Spec | Target (`X6833B`) | Global Donor (`emerald_r_global`) | China Donor (`rodin`) |
-| :--- | :--- | :--- | :--- |
-| **SoC** | Helio G99 (`MT6789`) | **Helio G99 (`MT6789`)** | Dimensity 8400 (`MT6899`) |
-| **GPU** | Mali-G57 MC2 | **Mali-G57 MC2** | Immortalis-G720 MC7 |
-| **Display** | `1080×2460` 120 Hz IPS | `1080×2400` 120 Hz | `1220×2712` 120 Hz AMOLED |
-| **Vendor** | Android 12 (`VNDK 31`) | Android 17 | Android 17 / Linux `6.6` |
+
+- **Target (`X6833B`):** Helio G99 (`MT6789`) · Mali-G57 MC2 · `1080×2460` 120 Hz IPS · Vendor A12 (`VNDK 31`)
+- **Global Donor (`emerald_r_global`):** Helio G99 (`MT6789`) · Mali-G57 MC2 · `1080×2400` 120 Hz · Android 17
+- **China Donor (`rodin`):** Dimensity 8400 (`MT6899`) · Immortalis-G720 MC7 · `1220×2712` 120 Hz AMOLED · Android 17 / Linux `6.6`
 
 ### Local Verification
 ```powershell
@@ -74,16 +69,4 @@ python -B -m unittest discover -s tests -v
 
 ---
 
-## Other `X6833B` ROMs, Tools & Recoveries
-
-| Project | Download |
-| :--- | :---: |
-| [**X6833B MultiBoot Manager**](https://github.com/Rimsovannara/x6833b_multiboot)<br>Native `1080×2460` Graphical Dual-Boot (`Slot A & B`, `dm-linear`) | [**v1.0 ZIP**](https://github.com/Rimsovannara/x6833b_multiboot/releases/latest) |
-| [**OxygenOS 15 Global**](https://github.com/Rimsovannara/oxygenos15_port_infinix_X6833B)<br>Android 15 · `r10` · Full HW, Power key fixed | [**ZIP**](https://sourceforge.net/projects/infinix-x6833b-roms/files/OxygenOS-15/OxygenOS15-CPH2605_15.0.0.2000_EX01-X6833B-Port-r10.zip/download) |
-| [**HyperOS 4 Global & China**](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B)<br>Android 17 · `global-r3` & `experimental-r11` · 120 Hz, Liquid Glass | [**Releases**](https://github.com/Rimsovannara/hyperos4_port_infinix_X6833B/releases) |
-| [**HyperOS 3 Global**](https://github.com/Rimsovannara/hyperos3_global_port_infinix_X6833B)<br>Android 16 · `r3` · Global GMS, Full HW | [**ZIP**](https://sourceforge.net/projects/infinix-x6833b-roms/files/HyperOS3-Global/HyperOS3-Global-OS3.0.308.0.WNFMIXM-X6833B-Port-r3.zip/download) |
-| [**AOSP Custom ROMs Hub**](https://github.com/Rimsovannara/aosp_roms_infinix_X6833B)<br>Android 15–17 · `r7` · 30 ROMs | [**Hub**](https://sourceforge.net/projects/infinix-x6833b-roms/files/) |
-| [**Nothing OS 5.0 Global**](https://github.com/Rimsovannara/nothingos5_port_infinix_X6833B)<br>Android 17 · `r6` · Beta (Wi-Fi only, no SIM) | [**ZIP**](https://sourceforge.net/projects/infinix-x6833b-roms/files/NothingOS-5.0/NothingOS5-C5.0-261112-1938-X6833B-Port-r6.zip/download) |
-| [**Pyongyang 2407 Modernized**](https://github.com/Rimsovannara/pyongyang2407_port_infinix_X6833B)<br>Android 17 · `r2` · crDroid + 2407 media | [**ZIP**](https://sourceforge.net/projects/infinix-x6833b-roms/files/Pyongyang-2407/Pyongyang2407-Modernized-A17-X6833B-r2.zip/download) |
-
-**A14 Recoveries:** [OrangeFox](https://github.com/Rimsovannara/ofox_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [TWRP](https://github.com/Rimsovannara/recovery_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [PBRP](https://github.com/Rimsovannara/pbrp_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [SHRP](https://github.com/Rimsovannara/shrp_device_infinix_X6833B/releases/tag/v2.0-A14-240703V808) · [Lineage](https://github.com/Rimsovannara/lineage_recovery_infinix_X6833B/releases/tag/v2.0-A14-240703V808)
+*Ported, maintained, and live-verified on real `X6833B` hardware by **RimSovannra**.*
